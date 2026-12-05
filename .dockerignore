@@ -1,0 +1,7 @@
+node_modules
+.git
+.kigly-data
+apps/windows-agent/.venv
+**/__pycache__
+apps/web/dist
+*.log

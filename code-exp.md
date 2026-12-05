@@ -1,0 +1,206 @@
+# Code Explanations (`code-exp.md`)
+
+Created per `code-like-pro` Section 7a during the full codebase audit and Phase I hardening pass (2026-12-05).
+
+---
+
+### `apps/api/src/routes/messages.ts`  [modified — 2026-12-05]
+→ Purpose: Handles conversation creation, idempotent message sending, history/search, offline pending sync, delivery/read ACKs, and soft deletion.
+→ What I did: Fixed Bug #1 in `handleAckDelivered` and `handleMarkRead` so a sender cannot falsely mark their own message `delivered` or `read` in a 1:1 chat, nor can the sending device ACK its own message in a self-conversation.
+→ Packages/imports used: Node `node:http` + `../../../../packages/shared/src/index.ts`.
+→ Connected to / integrated with:
+    • imports / is imported by → imported by `apps/api/src/app.ts`; imports `store.ts`, `ws-hub.ts`, `push-dispatcher.ts`, `settings.ts`.
+    • calls / is called by → called by HTTP routes `/api/conversations*` and `/api/messages*`.
+    • reads or writes → `KiglyStore` conversations, messages, delivery receipts, notification history.
+→ Flow:
+    HTTP ACK / Read request
+        |
+        v
+    requireAuth -> findMessageById -> assertParticipant
+        |-- sender == user (1:1) or senderDeviceId == deviceId (self) --> 400 CANNOT_ACK_OWN_MESSAGE / CANNOT_READ_OWN_MESSAGE
+        `-- valid recipient device --> update receipt + transition state + emit WS event
+→ Logic & syntax explained:
+    • `if (!conv.isSelfConversation && msg.senderUserId === user.id)` — prevents sender spoofing delivery/read indicators before the recipient actually receives or reads the message.
+
+### `apps/api/src/store/store.ts`  [modified — 2026-12-05]
+→ Purpose: Atomic file-backed (and in-memory test) persistence store for all KIGLY entities (Schema v6).
+→ What I did: Fixed Bug #2 in `deleteUserAndData(userId)` so deleting an account also deletes self-conversations, their messages, idempotency index keys, and delivery receipts, and scrubs deleted user's content in shared conversations.
+→ Packages/imports used: Node `node:fs/promises`, `node:path` + `../../../../packages/shared/src/index.ts`.
+→ Connected to / integrated with:
+    • imports / is imported by → imported across all `apps/api/src/routes/*` and `apps/api/test/*`.
+    • reads or writes → `.kigly-data/db.json` via temp-file + atomic `rename`.
+→ Flow:
+    deleteUserAndData(userId)
+        |
+        v
+    Remove user/devices/tokens/attachments/notifications
+        |
+        v
+    Collect deleted self-conversations -> purge messages & idempotency keys & receipts -> flush atomically
+→ Logic & syntax explained:
+    • `deletedConvIds` — avoids deleting a shared 1:1 conversation still held by the peer while scrubbing the deleted user's messages inside it and completely purging self-conversations.
+
+### `apps/api/src/routes/pairing.ts`  [modified — 2026-12-05]
+→ Purpose: Implements one-time 6-digit pairing creation, redemption, owner approval/rejection, and single-use credential claiming.
+→ What I did: Fixed Bug #3 in `handleRedeemPairing` by adding a global rate-limit bucket (`pairing:redeem:global`, 30/min) alongside the per-IP limit (5/min) to throttle distributed multi-IP guessing.
+→ Packages/imports used: Node `node:crypto`, `node:http` + `../../../../packages/shared/src/index.ts`.
+→ Connected to / integrated with:
+    • calls / is called by → `apps/api/src/app.ts` routes `/api/pairing/*`.
+    • reads or writes → `KiglyStore` pairingSessions & devices; `RealtimeHub` events.
+→ Flow:
+    POST /api/pairing/redeem -> per-IP rate check -> global rate check -> validate code & device -> pending_approval + claimSecret
+→ Logic & syntax explained:
+    • `enforceLimit(..., "pairing:redeem:global", 30, 60_000, nowMs)` — caps total global code-guess attempts per minute even across rotating IPs.
+
+### `apps/web/src/pages/ChatsPanel.tsx` & `apps/web/src/pages/SharePanel.tsx`  [modified — 2026-12-05]
+→ Purpose: Web dashboard UI components for real-time conversations/contacts and private image sharing.
+→ What I did: Replaced the `Math.random()` fallback for `clientMessageId` with `crypto.getRandomValues(new Uint8Array(8))` to satisfy `CWE-338` and guarantee CSPRNG idempotency IDs even if `crypto.randomUUID` is absent.
+→ Packages/imports used: `react`, `../../../../packages/shared/src/index.ts`.
+→ Connected to / integrated with:
+    • imports / is imported by → rendered by `DashboardShell.tsx`; calls `KiglyApiClient`.
+→ Logic & syntax explained:
+    • `crypto.getRandomValues(new Uint8Array(8))` — uses Web Crypto CSPRNG bytes formatted as hex instead of `Math.random()`.
+
+### `apps/windows-agent/src/kigly_agent/{config.py, credentials.py, local_store.py, startup.py, tray.py, ws_client.py, cli.py}`  [modified — 2026-12-05]
+→ Purpose: Windows 10/11 least-privilege background receiver modules (config, DPAPI encryption, SQLite WAL inbox, HKCU startup, tray/Tk UI, RFC 6455 WebSocket client, CLI).
+→ What I did: Applied `code-like-pro` readability fixes (docstrings, descriptive variable names, split `tray.py` UI paths), AND fixed a real bug in `startup.py` (`get_startup_status()`) where `PermissionError` on locked/restricted HKCU Run keys crashed `kigly_agent doctor`.
+→ Packages/imports used: Python 3.13 stdlib (`ctypes`, `sqlite3`, `socket`, `ssl`, `winreg`, `tkinter`, `threading`) + optional `pystray`/`Pillow`.
+→ Connected to / integrated with:
+    • calls / is called by → orchestrated by `agent.py` and `cli.py`.
+    • reads or writes → `%LOCALAPPDATA%\KIGLY\agent\{config.json, credentials.dpapi, inbox.sqlite3, downloads\}` and `HKCU\...\Run`.
+→ Flow:
+    run_visible_agent_ui -> start agent.run_forever daemon thread -> launch pystray menu (or tkinter fallback) -> stop & cleanup on Exit/Uninstall
+→ Logic & syntax explained:
+    • Splitting `_run_pystray_tray` and `_run_tkinter_window` keeps each UI path short, single-purpose, and readable without deeply nested conditionals.
+
+### `apps/windows-agent/scripts/build_windows_exe.ps1`, `docs/PRIVACY.md`, `docs/readiness-checklist.md`, `docs/DEBT.md`, `docs/runbooks/*`, `docs/gate-report.json`  [created — 2026-12-05]
+→ Purpose: Phase I release engineering artifacts: Windows PyInstaller packaging script + SHA-256 checksum, user privacy disclosure, production readiness checklist, technical debt ledger, operational runbooks, and machine-executed verification gate config.
+→ What I did: Authored all Phase I operational & release-readiness documents tailored specifically to KIGLY's verified state and known offline gaps.
+→ Packages/imports used: none external (PowerShell / Markdown / JSON).
+→ Connected to / integrated with:
+    • linked from `README.md`, `TODO.md`, and `engineer.skill/engineer/scripts/gate_report.py`.
+→ Flow:
+    gate_report.py --execute docs/gate-report.json -> runs Node tests, Python tests, syntax checks, hygiene scan -> writes docs/verification-report.md
+→ Logic & syntax explained:
+    • `gate-report.json` distinguishes machine-executed `run` checks (`verified` / `failed`) from `not_verified` checks (online Vite build, Android Gradle build, Docker MongoDB).
+
+### `apps/web/package.json` & `apps/android/package.json`  [modified — 2026-12-05]
+→ Purpose: Declare pinned npm dependencies for the Web dashboard and Android React Native workspace.
+→ What I did: Aligned `react` (`18.3.1`) and `@types/react` (`18.3.18`) across both workspaces so `react-native@0.76.5` peer dependency `^18.2.0` resolves cleanly without `ERESOLVE` conflict.
+→ Packages/imports used: `react`, `react-dom`, `vite`, `@vitejs/plugin-react`, `typescript`, `react-native`.
+→ Connected to / integrated with:
+    • reads or writes → root `package.json` workspaces and `package-lock.json`.
+→ Flow:
+    npm install --workspace=@kigly/web -> resolves React 18.3.1 cleanly across workspace -> enables vite dev/build
+→ Logic & syntax explained:
+    • Pinning `18.3.1` in both workspaces prevents npm from hoisting React 19 over React Native 0.76.5's `^18.2.0` peer requirement.
+
+### `tsconfig.base.json`, `apps/web/tsconfig.json` & `apps/api/src/store/store.ts`  [modified — 2026-12-05]
+→ Purpose: Shared TypeScript compiler configuration and store schema-version parsing.
+→ What I did: Enabled `allowImportingTsExtensions` and `noEmit` in `tsconfig.base.json`, scoped `apps/web/tsconfig.json` to `src/**`, and widened `parsed.schemaVersion` to `number | undefined` in `store.ts` so `tsc -b && vite build` passes cleanly.
+→ Packages/imports used: TypeScript compiler config; `store.ts` uses Node stdlib only.
+→ Connected to / integrated with:
+    • reads or writes → consumed by `tsc -b` in `@kigly/web` build.
+→ Flow:
+    npm run build --workspace=@kigly/web -> tsc -b typechecks src/** -> vite build bundles dist/
+→ Logic & syntax explained:
+    • `const version: number | undefined = parsed.schemaVersion` avoids TS2367 literal narrowing when validating v1-v6 snapshots.
+
+### `apps/web/src/pages/LandingHome.tsx`, `KiglyLogo.tsx`, `AuthScreen.tsx`, `App.tsx`, `index.html` & `apps/windows-agent/src/kigly_agent/tray.py`  [created/modified — 2026-12-05]
+→ Purpose: Add the user's exact KIGLY heart logo unchanged and a click-anywhere Home landing screen that transitions to Sign In.
+→ What I did: Copied the exact uploaded PNG byte-for-byte into `apps/web/public/kigly-logo.png`, `apps/android/src/assets/kigly-logo.png`, and `apps/windows-agent/src/kigly_agent/assets/kigly-logo.png`; updated `KiglyLogo.tsx` and `tray.py` to display it unchanged; created `LandingHome.tsx` and wired `App.tsx` + `AuthScreen.tsx`.
+→ Packages/imports used: `react`, `../../../../packages/shared/src/index.ts`; `pathlib` in `tray.py`.
+→ Connected to / integrated with:
+    • imports / is imported by → `App.tsx` renders `LandingHome` first before `AuthScreen` and `DashboardShell`.
+→ Flow:
+    Open http://localhost:5173/ -> LandingHome (exact KIGLY logo) -> click heart or anywhere (or Enter/Space) -> AuthScreen (Sign In / Register / Connect Device)
+→ Logic & syntax explained:
+    • `KiglyLogo` uses `<img src="/kigly-logo.png" style={{ objectFit: "contain" }} />` so the original image pixels, colors, and proportions remain untouched.
+
+### `apps/web/vite.config.ts`, `apps/web/src/App.tsx`, `apps/web/src/lib/api.ts`, `apps/web/src/pages/AuthScreen.tsx` & `apps/api/src/lib/http.ts`  [modified — 2026-12-05]
+→ Purpose: Eliminate browser cross-origin and localhost IPv4/IPv6 reachability failures during local development.
+→ What I did: Added Vite `/api`, `/health`, and `/ws` proxy rules targeting `127.0.0.1:4000`, defaulted `App.tsx` `API_BASE_URL` to same-origin `""`, updated `openRealtimeSocket` to derive WS URL from `window.location.origin` when same-origin, surfaced connection error details in `AuthScreen.tsx`, and allowed `127.0.0.1:5173` in dev CORS.
+→ Packages/imports used: `vite`, `@vitejs/plugin-react`, Node `node:http`.
+→ Connected to / integrated with:
+    • calls / is called by → Vite dev server forwards browser `/api/*`, `/health/*`, and `/ws` to `apps/api`.
+→ Flow:
+    Browser fetch("/api/auth/register") -> Vite proxy (port 5173) -> Node API (127.0.0.1:4000)
+→ Logic & syntax explained:
+    • Same-origin proxying prevents CORS preflight mismatches and IPv6 `::1` vs `127.0.0.1` resolution failures in Chrome/Edge.
+
+### `scripts/dev.mjs` & `package.json`  [created/modified — 2026-12-05]
+→ Purpose: Start both the KIGLY API server (port 4000) and Vite Web dev server (port 5173) from a single `npm run dev` command.
+→ What I did: Created `scripts/dev.mjs` spawning `apps/api/src/server.ts` and `node_modules/vite/bin/vite.js` via `process.execPath` (no shell), and added `"dev": "node scripts/dev.mjs"` to root `package.json`.
+→ Packages/imports used: Node `node:child_process`, `node:path`.
+→ Connected to / integrated with:
+    • spawns → `apps/api/src/server.ts` and `apps/web` Vite server.
+→ Flow:
+    npm run dev -> spawns API (4000) + Vite (5173) -> forwards SIGINT/SIGTERM to both
+→ Logic & syntax explained:
+    • Using `process.execPath` directly avoids `shell: true` and Windows quoting issues while ensuring clean exit propagation if either child exits.
+
+### `apps/web/src/lib/api.ts`, `apps/android/src/lib/androidClient.ts` & `apps/web/test/api-client.test.ts`  [modified — 2026-12-05]
+→ Purpose: Fix browser `TypeError: Failed to execute 'fetch' on 'Window': Illegal invocation` in API clients.
+→ What I did: Wrapped `fetchImpl` in `(input, init) => fetchImpl(input, init)` inside both `KiglyApiClient` and `KiglyAndroidClient` constructors, and added a strict `this`-check regression test in `apps/web/test/api-client.test.ts`.
+→ Packages/imports used: Browser/Node `fetch`, `node:test`, `node:assert/strict`.
+→ Connected to / integrated with:
+    • called by → every API request in `AuthScreen.tsx`, `DashboardShell.tsx`, `ChatsPanel.tsx`, `DevicesPanel.tsx`, `SharePanel.tsx`, `NotificationsPanel.tsx`, and `apps/android`.
+→ Flow:
+    this.fetchImpl(url, init) -> arrow wrapper invokes fetchImpl(url, init) unbound (this === undefined/Window) -> browser fetch succeeds
+→ Logic & syntax explained:
+    • Calling a native DOM method stored as a property (`this.fetchImpl(...)`) passes the class instance as `this`, triggering `Illegal invocation` in Edge/Chrome. Wrapping it in `(input, init) => fetchImpl(input, init)` detaches `this`.
+
+
+### `apps/web/src/styles/theme.css`, `apps/web/src/pages/LandingHome.tsx` & `apps/web/src/components/KiglyLogo.tsx`  [modified — 2026-12-05]
+→ Purpose: Update the KIGLY home landing page per user design feedback: remove the sign-in hint pill, enlarge and brighten the heart logo without modifying the PNG file, and add minimal low-transparency pastel wave background animations.
+→ What I did:
+  - Added `@keyframes kigly-wave-slow`, `@keyframes kigly-wave-reverse`, `@keyframes kigly-heart-breathe`, `.kigly-landing`, `.kigly-wave-layer`, `.kigly-wave-back`, `.kigly-wave-mid`, `.kigly-wave-front`, `.kigly-heart-stage`, `.kigly-heart-glow`, and `.kigly-heart-img` to `apps/web/src/styles/theme.css`.
+  - Updated `apps/web/src/pages/LandingHome.tsx` to remove the `"Click the heart or anywhere on this page to sign in"` pill, render 3 soft-opacity SVG pastel wave layers (`#DCCDFB`, `#F9D5E3`, `#EAE0FD`), display `KiglyLogo` at `size={460}` inside `.kigly-heart-glow` and `.kigly-heart-img`, and keep full-page click/keyboard navigation (`Enter`/`Space`) to Sign In.
+  - Updated `apps/web/src/components/KiglyLogo.tsx` with `maxWidth: "82vw"` and `height: "auto"` so the larger logo stays responsive on smaller viewports.
+→ Packages/imports used: React (`LandingHome.tsx`, `KiglyLogo.tsx`), CSS keyframes/filters (`theme.css`).
+→ Connected to / integrated with:
+  • rendered by → `apps/web/src/App.tsx` as the initial screen before `AuthScreen`.
+→ Flow:
+  LandingHome mounts -> animated pastel waves drift smoothly in background + brightened heart logo floats -> click/tap/Enter/Space anywhere triggers `onEnterAuth()` -> Sign In view loads
+→ Logic & syntax explained:
+  • `mix-blend-mode: multiply` blends the PNG's white margin seamlessly over the warm-white center gradient while `filter: brightness(1.08) saturate(1.14) drop-shadow(...)` brightens the heart without modifying `apps/web/public/kigly-logo.png` bytes.
+
+
+### `apps/web/public/kigly-logo.png`, `apps/android/src/assets/kigly-logo.png`, `apps/windows-agent/src/kigly_agent/assets/kigly-logo.png`, `apps/web/src/styles/theme.css` & `apps/web/src/pages/LandingHome.tsx`  [modified — 2026-12-05]
+→ Purpose: Remove the background from the KIGLY heart logo image (`195x195` transparent RGBA PNG), make the heart bigger and centered on the home page with the tagline directly beneath it, and make the pastel waves static.
+→ What I did:
+  - Estimated the smooth background gradient via a degree-2 polynomial fit, computed un-matted RGBA alpha and foreground colors preserving the heart and `Kigly` lettering, padded to square `(195, 195)` RGBA, and saved `kigly-logo.png` to web, android, and windows-agent assets.
+  - Updated `apps/web/src/styles/theme.css` to remove wave/float `@keyframes` animations, align static `.kigly-wave-*` layers cleanly across `width: 100%`, remove `mix-blend-mode: multiply` from `.kigly-heart-img`, add `.kigly-sr-only`, and style `.kigly-landing-tagline`.
+  - Updated `apps/web/src/pages/LandingHome.tsx` to render `KiglyLogo` at `size={340}` centered with `{APP_TAGLINE}` underneath and screen-reader `<h1>{APP_NAME}</h1>`.
+→ Packages/imports used: Python `numpy`, `PIL`, `scipy.ndimage` (for asset cutout), React (`LandingHome.tsx`), CSS (`theme.css`).
+→ Connected to / integrated with:
+  • rendered across `LandingHome.tsx`, `AuthScreen.tsx`, `DashboardShell.tsx`, `apps/android`, and `apps/windows-agent`.
+→ Flow:
+  LandingHome mounts -> static pastel waves frame bottom + transparent centered heart logo (`340px`) + tagline underneath -> click/tap/Enter/Space opens Sign In
+→ Logic & syntax explained:
+  • Using a true RGBA cutout (`alpha=0` background) lets the heart sit cleanly on any pastel gradient or card background without `mix-blend-mode` darkening or halo artifacts.
+
+
+### `apps/api/src/lib/static-web.ts`, `apps/api/src/config.ts`, `apps/api/src/app.ts`, `apps/api/test/static-web.test.ts`, `scripts/start.mjs`, `package.json`, `render.yaml`, `Dockerfile` & `.dockerignore`  [created/modified — 2026-12-05]
+→ Purpose: Combine the KIGLY Web frontend and REST + WebSocket API into a single unified Node.js server and single-command deploy setup for free public hosting (Render, Koyeb, Railway, Fly.io, Docker, or tunnels).
+→ What I did:
+  - Created `apps/api/src/lib/static-web.ts` (`tryServeStaticWeb`) with path-traversal containment (`relative` check + null-byte/malformed URI guards), accurate MIME headers, asset caching, and SPA `index.html` fallback.
+  - Updated `apps/api/src/config.ts` to read cloud `PORT` (`env.PORT ?? env.API_PORT`), default host to `0.0.0.0` in cloud/production, support `PUBLIC_URL`/`RENDER_EXTERNAL_URL` for `webOrigin`, and auto-detect `apps/web/dist` (or `WEB_DIST_DIR`).
+  - Wired `tryServeStaticWeb` into `apps/api/src/app.ts` for non-API/non-health/non-WS GET/HEAD routes when `webDistDir` is configured.
+  - Created `scripts/start.mjs` (auto-builds `apps/web` if `dist/index.html` is absent and starts `apps/api/src/server.ts`), added `"build"` and `"start"` scripts to root `package.json`, and added `render.yaml` (free Render Web Service blueprint), `Dockerfile`, `.dockerignore`, and regression tests in `apps/api/test/static-web.test.ts`.
+→ Packages/imports used: Node `node:fs/promises`, `node:fs`, `node:path`, `node:child_process`, `node:test`, `node:assert/strict`.
+→ Connected to / integrated with:
+  • `npm run build` -> builds `apps/web/dist`; `npm start` -> runs `scripts/start.mjs` -> launches `apps/api/src/server.ts` serving both Web UI and API/WS on one port.
+→ Flow:
+  Request -> /api/* or /health/* or /ws handled by API/RealtimeHub -> other GET/HEAD served from `apps/web/dist` (or SPA `index.html`) -> traversal/missing extension returns 404
+→ Logic & syntax explained:
+  • Serving `apps/web/dist` from the same Node HTTP server removes the need for separate frontend hosting, avoids cross-origin CORS/WebSocket proxy issues, and lets any single Node/Docker host run the whole app with `npm start`.
+
+
+### `.gitignore`  [modified — 2026-12-05]
+→ Purpose: Prevent local KIGLY runtime user data/image blobs (`.kigly-data/`) from being committed to GitHub before cloud deployment.
+→ What I did: Added `.kigly-data/` under `# Local runtime data & logs`.
+→ Packages/imports used: N/A.
+→ Connected to / integrated with: Git tracking & `render.yaml` deployment workflow.
+→ Flow: `git add -A` ignores `.kigly-data/`, `node_modules/`, `dist/`, `.venv/`, and `.env*` automatically.
+→ Logic & syntax explained: Matches existing `.docker-data/` ignore rule in `.gitignore`.

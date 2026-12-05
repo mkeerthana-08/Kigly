@@ -1,0 +1,14 @@
+{
+  "name": "@kigly/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared domain constants, API/Socket contracts, state machines, and boundary validators for KIGLY.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test test/shared.test.ts",
+    "typecheck": "node --check src/index.ts"
+  }
+}

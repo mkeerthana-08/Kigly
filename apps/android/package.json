@@ -1,0 +1,26 @@
+{
+  "name": "@kigly/android",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "KIGLY Android Mobile Client (React Native + TypeScript + FCM).",
+  "scripts": {
+    "android": "react-native run-android",
+    "start": "react-native start",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "node --check src/lib/androidClient.ts"
+  },
+  "dependencies": {
+    "@kigly/shared": "0.1.0",
+    "@react-native-firebase/app": "21.6.0",
+    "@react-native-firebase/messaging": "21.6.0",
+    "react": "18.3.1",
+    "react-native": "0.76.5",
+    "react-native-encrypted-storage": "4.0.3",
+    "react-native-image-picker": "7.2.3"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.18",
+    "typescript": "5.7.3"
+  }
+}

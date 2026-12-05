@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: kigly
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: KIGLY_DATA_FILE
+        value: /tmp/kigly-data/db.json
+      - key: KIGLY_BLOB_DIR
+        value: /tmp/kigly-data/blobs

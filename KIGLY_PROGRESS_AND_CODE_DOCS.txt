@@ -1,0 +1,448 @@
+================================================================================
+KIGLY — CONSOLIDATED PROGRESS & CODE DOCUMENTATION
+Tagline: "A little care, wherever you are."
+Updated: 2026-12-05
+================================================================================
+
+This single text file documents every completed step of KIGLY, explaining what
+was built, how the code works, why key engineering decisions were made, and how
+to run and verify each slice.
+
+--------------------------------------------------------------------------------
+STEP 1: PROJECT GOVERNANCE, ARCHITECTURE DOCS & SHARED FOUNDATION (Phase A)
+--------------------------------------------------------------------------------
+Checklist covered: TODO.md A1-A5
+
+Files created:
+- TODO.md
+- README.md, SECURITY.md, .gitignore, .npmrc, .editorconfig, .env.example
+- package.json, tsconfig.base.json, docker-compose.yml
+- docs/design-note.md, docs/task-state.md
+- docs/adr/0001-monorepo-and-typescript-stack.md
+- docs/adr/0002-auth-pairing-and-revocation.md
+- docs/adr/0003-private-object-storage-and-image-pipeline.md
+- docs/adr/0004-windows-background-agent-architecture.md
+- docs/adr/0005-privacy-retention-and-e2ee-boundary.md
+- packages/shared/src/{constants.ts, types.ts, state-machine.ts, validation.ts, index.ts}
+- packages/shared/test/shared.test.ts
+
+How it works:
+1. Tier 3 Rigor & Design Docs:
+   - docs/design-note.md captures the system architecture, trust boundaries,
+     STRIDE threat model, failure-mode table, pre-mortem, and longevity plan.
+   - Five ADRs lock down the stack, auth/revocation, private object storage,
+     least-privilege Windows agent, and privacy/E2EE roadmap.
+2. Shared Domain Contracts (packages/shared):
+   - Zero-dependency TypeScript shared across API, Web, and tests.
+   - constants.ts defines device platforms, message states, 10 MiB image limit,
+     120 s pairing/download TTLs, all SOCKET_EVENTS, and KIGLY's lavender/blush
+     light and dark palettes.
+   - state-machine.ts enforces valid forward transitions (sending -> sent ->
+     delivered -> read) so a message cannot skip delivered or regress backwards.
+   - validation.ts provides boundary validators and detectImageMimeFromBytes(),
+     which checks real JPEG/PNG/WebP magic bytes instead of trusting filenames.
+
+Verification:
+- node --test packages/shared/test/shared.test.ts (8/8 passed)
+
+--------------------------------------------------------------------------------
+STEP 2: WALKING SKELETON, ACCOUNT SYSTEM & WARM WEB SHELL (Phase B / Slice 1)
+--------------------------------------------------------------------------------
+Checklist covered: TODO.md B1-B6
+
+Files created:
+- apps/api/src/config.ts
+- apps/api/src/lib/{logger.ts, crypto.ts, rate-limiter.ts, http.ts}
+- apps/api/src/middleware/auth.ts
+- apps/api/src/store/store.ts
+- apps/api/src/routes/{auth.ts, account.ts}
+- apps/api/src/{app.ts, server.ts}
+- apps/api/test/{crypto-and-store.test.ts, auth-and-account.test.ts}
+- apps/web/src/{App.tsx, main.tsx, styles/theme.css}
+- apps/web/src/components/KiglyLogo.tsx
+- apps/web/src/lib/api.ts
+- apps/web/src/pages/{AuthScreen.tsx, DashboardShell.tsx}
+- apps/web/test/api-client.test.ts
+
+How it works:
+1. Security-first Backend (apps/api):
+   - config.ts parses environment config once at startup and refuses to boot in
+     production with a missing, short (<32 chars), or placeholder JWT secret.
+   - logger.ts emits structured JSON logs and automatically redacts passwords,
+     tokens, secrets, and Authorization headers.
+   - crypto.ts hashes passwords with memory-hard scrypt (unique 16-byte random
+     salt + timingSafeEqual), hashes all verification/reset/refresh tokens with
+     SHA-256 before persistence, and signs/verifies 15-minute HS256 JWTs.
+   - auth.ts implements /api/auth/{register, verify-email, login, refresh,
+     logout, forgot-password, reset-password} with sliding-window rate limits
+     (429 + Retry-After) and refresh-token reuse detection (replaying an old
+     refresh token revokes the entire token family immediately).
+   - account.ts implements /api/account/{me, password, logout-all, activity}
+     and DELETE /api/account, incrementing tokenVersion to invalidate old JWTs.
+   - store.ts uses atomic temp-file + rename persistence and an append-only
+     audit log.
+2. Warm KIGLY Web Shell (apps/web):
+   - theme.css implements soft lavender, blush pink, warm white, and deep
+     charcoal in light and dark themes with accessible focus rings.
+   - KiglyLogo.tsx provides a swappable placeholder ready for your future logo.
+   - KiglyApiClient handles 10 s request timeouts and single-flight refresh on
+     401 responses.
+
+--------------------------------------------------------------------------------
+STEP 3: ONE-TIME DEVICE PAIRING, LIVE PRESENCE & REVOCATION (Phase C / Slice 2)
+--------------------------------------------------------------------------------
+Checklist covered: TODO.md C1-C5
+
+Files created / updated:
+- apps/api/src/realtime/ws-hub.ts
+- apps/api/src/routes/{pairing.ts, devices.ts}
+- apps/api/src/middleware/auth.ts (updated)
+- apps/api/src/store/store.ts (updated to schema v2)
+- apps/api/test/pairing-and-devices.test.ts
+- apps/web/src/pages/DevicesPanel.tsx
+- apps/web/src/pages/{AuthScreen.tsx, DashboardShell.tsx} (updated)
+
+How it works:
+1. One-Time Pairing Workflow:
+   - POST /api/pairing/create generates a random 6-digit code (SHA-256 hashed,
+     120 s TTL).
+   - POST /api/pairing/redeem (rate-limited 5/min per IP) validates the code,
+     records the requesting device's name/platform, issues a one-time
+     claimSecret, and pushes pairing:requested over WebSocket to owner devices.
+   - POST /api/pairing/approve (owner-only IDOR check) registers StoredDevice.
+   - POST /api/pairing/claim verifies claimSecret with timingSafeEqual, marks
+     the session single-use ("used"), and issues device-bound credentials.
+2. RFC 6455 WebSocket Hub (ws-hub.ts):
+   - Pure Node 24 WebSocket gateway on /ws accepting Authorization: Bearer ...
+     on upgrade or first-frame auth (keeping JWTs out of URLs).
+   - Broadcasts device:online, device:offline, pairing:requested,
+     pairing:approved, and device:revoked.
+3. Instant Revocation:
+   - DELETE /api/devices/:deviceId marks deviceStatus = "revoked", invalidates
+     all device refresh tokens, sends device:revoked and closes active sockets
+     with code 4001, and causes requireAuth() to reject any remaining JWT
+     immediately (401 DEVICE_REVOKED).
+
+--------------------------------------------------------------------------------
+STEP 4: REAL-TIME MESSAGING, CONTACTS & OFFLINE QUEUE (Phase D / Slice 3)
+--------------------------------------------------------------------------------
+Checklist covered: TODO.md D1-D6
+
+Files created / updated:
+- packages/shared/src/{constants.ts, types.ts} (updated)
+- apps/api/src/store/store.ts (updated to schema v3)
+- apps/api/src/routes/{contacts.ts, messages.ts}
+- apps/api/src/app.ts (updated with segment-based routing)
+- apps/api/test/messaging-and-contacts.test.ts
+- apps/web/src/pages/ChatsPanel.tsx
+
+How it works:
+1. Consented Contacts (contacts.ts):
+   - Single-use KIGLY-... invite codes (/api/contacts/invite -> /redeem)
+     create pending requests requiring explicit acceptance (/accept), with
+     reject, block, friendly nickname, and remove controls.
+   - Unapproved users cannot start conversations or send messages
+     (403 CONTACT_REQUIRED).
+2. Idempotent Messaging & Receipts (messages.ts):
+   - POST /api/messages enforces a unique (conversationId, senderUserId,
+     clientMessageId) index so retries never duplicate messages.
+   - Monotonic per-conversation seq orders messages reliably across devices.
+   - Every message starts in "sent" and transitions to "delivered" only when a
+     target device calls POST /api/messages/:id/ack-delivered.
+   - PATCH /api/messages/:id/read honors user.readReceiptsEnabled.
+   - Supports cursor pagination, ?q= search, soft delete, and
+     purgeExpiredMessages() for 30d / 90d / manual retention policies.
+3. Offline Reconnect Queue:
+   - Each active target device gets a DeliveryReceipt. On reconnect,
+     GET /api/messages/pending returns undelivered messages in seq order; after
+     ACKing delivered, subsequent fetches return empty.
+
+--------------------------------------------------------------------------------
+STEP 5: PRIVATE IMAGE SHARING (Phase E / Slice 4)
+--------------------------------------------------------------------------------
+Checklist covered: TODO.md E1-E4
+
+Files created / updated:
+- apps/api/src/storage/object-storage.ts
+- apps/api/src/routes/attachments.ts
+- apps/api/src/store/store.ts (updated to schema v4)
+- apps/api/src/{config.ts, app.ts, server.ts} (updated)
+- apps/api/test/attachments.test.ts
+- apps/web/src/pages/SharePanel.tsx
+- apps/web/src/pages/{ChatsPanel.tsx, DashboardShell.tsx} (updated)
+
+How it works:
+1. Private Object Storage (object-storage.ts):
+   - PrivateObjectStorage generates server-side keys (${userId}/${id}.bin) and
+     enforces root containment to block path traversal.
+   - HMAC-SHA256 signed tokens bind operation ("upload" vs "download"), userId,
+     attachmentId, and 120 s expiry.
+2. Safe Image Pipeline (attachments.ts):
+   - POST /api/attachments/upload-authorisation validates conversation access,
+     declared MIME (JPEG/PNG/WebP only — blocks SVG XSS), and <= 10 MiB size.
+   - PUT /api/attachments/upload/:token enforces streaming size limits.
+   - POST /api/attachments/complete inspects actual magic bytes via
+     detectImageMimeFromBytes; spoofed files (e.g. .exe renamed to .jpg) are
+     rejected (400 UNSUPPORTED_IMAGE_CONTENT), deleted from storage, and audited.
+   - GET /api/attachments/:id/download-authorisation checks participant access
+     (IDOR guard) and returns a 120 s signed URL served with
+     X-Content-Type-Options: nosniff and Cache-Control: private, no-store.
+   - purgeOrphanPendingAttachments() cleans up abandoned uploads.
+
+Verification across Steps 1-5:
+- node --test packages/shared/test/*.test.ts apps/api/test/*.test.ts apps/web/test/*.test.ts
+  -> 24/24 tests passing
+- hygiene_scan.py -> 0 high findings
+
+--------------------------------------------------------------------------------
+STEP 6: WINDOWS BACKGROUND AGENT — MILESTONE 1 TARGET (Phase F / Slice 5)
+--------------------------------------------------------------------------------
+Checklist covered: TODO.md F1-F6
+
+Files created:
+- apps/windows-agent/pyproject.toml
+- apps/windows-agent/README.md
+- apps/windows-agent/src/kigly_agent/__init__.py
+- apps/windows-agent/src/kigly_agent/__main__.py
+- apps/windows-agent/src/kigly_agent/config.py
+- apps/windows-agent/src/kigly_agent/credentials.py
+- apps/windows-agent/src/kigly_agent/local_store.py
+- apps/windows-agent/src/kigly_agent/notifier.py
+- apps/windows-agent/src/kigly_agent/ws_client.py
+- apps/windows-agent/src/kigly_agent/api_client.py
+- apps/windows-agent/src/kigly_agent/startup.py
+- apps/windows-agent/src/kigly_agent/agent.py
+- apps/windows-agent/src/kigly_agent/tray.py
+- apps/windows-agent/src/kigly_agent/cli.py
+- apps/windows-agent/tests/test_windows_agent.py
+
+How it works:
+1. Least-Privilege & DPAPI Security (credentials.py, startup.py):
+   - WindowsDpapiCredentialStore encrypts device tokens with Windows DPAPI
+     (CryptProtectData / CryptUnprotectData, current-user scope only). No
+     plaintext tokens are written to disk, and no admin rights are required.
+   - startup.py manages opt-in sign-in launch strictly in HKCU Run
+     (Software\Microsoft\Windows\CurrentVersion\Run\KIGLYBackgroundAgent).
+2. Zero-Dependency Offline-First Sync & Live WebSocket (ws_client.py, agent.py):
+   - SimpleWebSocketClient implements RFC 6455 ws:// and wss:// with TLS
+     verification and Bearer header auth on Python 3.13 stdlib.
+   - On connect/reconnect, sync_pending_once() fetches /api/messages/pending,
+     saves messages idempotently into SQLite WAL (local_store.py), downloads
+     private image attachments via signed URLs into downloads/ with path
+     containment, and posts /api/messages/:id/ack-delivered.
+   - On device:revoked or WebSocket close 4001, the agent clears DPAPI
+     credentials and halts immediately.
+3. Transparent Controls & Notification Respect (notifier.py, tray.py, cli.py):
+   - NotificationPolicy honors enabled, show_preview, sound, paused state, and
+     overnight quiet_hours with IANA ZoneInfo timezones.
+   - WindowsToastNotifier uses WinRT Toast via env vars (no string-interpolated
+     commands) and never bypasses Windows Focus/DND.
+   - Visible tray UI (pystray if installed, or built-in tkinter status window)
+     and CLI commands provide Open Dashboard, Pause/Resume, Start at Sign-in,
+     Exit, and Disconnect & Uninstall.
+
+Verification:
+- python -X dev -W error -m unittest discover -s apps/windows-agent/tests -v
+  -> 4/4 passed (DPAPI encrypt/decrypt on Windows 11, quiet hours/preview,
+     SQLite dedup + attachment sanitization, and full live Node API E2E
+     covering pairing, offline catch-up, live WebSocket text + PNG image
+     download while UI closed, delivered ACK, and instant revocation).
+
+--------------------------------------------------------------------------------
+STEP 7: NOTIFICATION CENTER, QUIET HOURS & PRIVACY CONTROLS (Phase G / Slice 6)
+--------------------------------------------------------------------------------
+Checklist covered: TODO.md G1-G3
+
+Files created / updated:
+- packages/shared/src/{constants.ts, types.ts} (updated)
+- apps/api/src/store/store.ts (updated to schema v5)
+- apps/api/src/routes/settings.ts
+- apps/api/src/routes/{account.ts, messages.ts, attachments.ts} (updated)
+- apps/api/src/app.ts (updated)
+- apps/api/test/notifications-and-privacy.test.ts
+- apps/web/src/lib/api.ts (updated)
+- apps/web/src/pages/NotificationsPanel.tsx
+- apps/web/src/pages/DashboardShell.tsx (updated)
+- apps/web/test/api-client.test.ts (updated)
+- apps/windows-agent/src/kigly_agent/{api_client.py, agent.py} (updated)
+
+How it works:
+1. Notification Preferences & Quiet Hours (settings.ts):
+   - GET/PATCH /api/settings/notifications validates boolean flags, HH:MM
+     (00:00-23:59), valid IANA timezones via Intl.DateTimeFormat, and optional
+     per-device ownership. Updates broadcast settings:notifications_updated.
+   - isInQuietHours() handles overnight schedules (e.g. 22:00-07:00) in the
+     user's configured IANA timezone.
+   - recordNotificationForMessage() logs incoming text/image alerts to
+     notificationHistory, flagging suppressedByPolicy=true when silenced by
+     quiet hours, disabled categories, or muted contacts (without dropping the
+     underlying message).
+   - GET /api/notifications/history & POST /api/notifications/read-all power
+     the in-app Notification Center.
+2. Privacy, Retention, Export & Deletion (account.ts):
+   - PATCH /api/account/preferences updates retentionPolicy (30d / 90d / manual)
+     and readReceiptsEnabled.
+   - GET /api/account/export returns a user-scoped JSON export without leaking
+     passwordHash or internal token hashes.
+   - DELETE /api/account now deletes all user image blobs from
+     PrivateObjectStorage and disconnects active user WebSockets.
+3. Web UI & Windows Agent Sync:
+   - NotificationsPanel.tsx renders notification toggles, quiet hours,
+     per-contact mute, and notification history ("Delivered quietly" badges).
+   - DashboardShell.tsx Settings tab adds retention, read receipts, JSON export,
+     and Background Operation & About KIGLY info.
+   - Windows agent syncs notification preferences live on
+     settings:notifications_updated events.
+
+Verification:
+- node --test packages/shared/test/*.test.ts apps/api/test/*.test.ts apps/web/test/*.test.ts
+  -> 26/26 passed
+- python -X dev -W error -m unittest discover -s apps/windows-agent/tests -v
+  -> 4/4 passed
+- hygiene_scan.py -> 0 high findings
+
+--------------------------------------------------------------------------------
+STEP 8: ANDROID APPLICATION & MINIMAL-PAYLOAD FCM WAKE (Phase H / Slice 7)
+--------------------------------------------------------------------------------
+Checklist covered: TODO.md H1-H5
+
+Files created / updated:
+- apps/api/src/lib/push-dispatcher.ts
+- apps/api/src/store/store.ts (updated to schema v6)
+- apps/api/src/routes/{devices.ts, messages.ts, attachments.ts} (updated)
+- apps/api/src/app.ts (updated)
+- apps/android/{package.json, tsconfig.json, app.json, README.md}
+- apps/android/android/app/src/main/AndroidManifest.xml
+- apps/android/src/storage/secureStorage.ts
+- apps/android/src/lib/androidClient.ts
+- apps/android/src/screens/{AuthAndPairScreen.tsx, MainAppScreen.tsx}
+- apps/android/src/App.tsx
+- apps/android/test/android-client.test.ts
+
+How it works:
+1. Minimal-Payload Push Architecture (push-dispatcher.ts, messages.ts, attachments.ts):
+   - Android devices register their FCM token via POST /api/devices/push-token.
+   - When an Android device is offline on WebSocket and a new message or image
+     arrives, the backend sends a wake-only payload:
+     { type: "kigly_wake", event: "message_available", conversationId, messageId }.
+   - Zero message text, image URLs, or sensitive content is ever placed inside
+     FCM push metadata.
+   - Revoking a device automatically clears its pushToken and stops future pushes.
+2. Android Client & Secure Storage (apps/android):
+   - EncryptedStorageAdapter persists session credentials in Android Keystore /
+     EncryptedSharedPreferences (InMemoryTokenStorage for Node tests).
+   - parsePairingQrOrCode() supports both 6-digit codes and kigly://pair?code=
+     QR URIs.
+   - handleFcmWakeEvent() authenticates over HTTPS, fetches pending messages,
+     calls ack-delivered, honors notification preferences, and wipes local
+     credentials immediately on 401 DEVICE_REVOKED.
+   - AndroidManifest.xml requests only INTERNET, POST_NOTIFICATIONS, and
+     optional CAMERA (for QR pairing), with cleartext traffic disabled.
+
+Verification & Environment Notes:
+- Verified:
+  * node --test packages/shared/test/*.test.ts apps/api/test/*.test.ts apps/web/test/*.test.ts apps/android/test/*.test.ts
+    -> 28/28 tests passing (including live Android QR pairing, minimal-payload
+       FCM wake verification, delivered ACK, and revocation storage wipe).
+  * python -X dev -W error -m unittest discover -s apps/windows-agent/tests -v
+    -> 4/4 tests passing.
+- Not Verified Yet:
+  * Native Android APK compilation (Gradle/React Native) and real phone/emulator
+    FCM wake tests — no Android SDK, adb, emulator, or Firebase project is
+    installed on this machine yet.
+
+--------------------------------------------------------------------------------
+STEP 9: FULL CODE/BUG ANALYSIS, HARDENING & RELEASE READINESS (Phase I / Slice 8)
+--------------------------------------------------------------------------------
+Checklist covered: TODO.md I1-I5 + code-like-pro + bug-analyzer audits
+
+Code & Bug Analysis Summary (bug-analyzer Passes 1-6 + code-like-pro):
+1. Scanners run across all files:
+   - bug-analyzer quick_scan.py -> triaged 150 candidates in apps/ and 7 in
+     packages/ (template literals flagged generically as CWE-78 were confirmed
+     safe; flagged Math.random() fallback in ChatsPanel.tsx & SharePanel.tsx).
+   - code-like-pro scan_risks.py -> 0 hardcoded secrets in runtime files (all
+     flagged strings were test-fixture passwords in test/).
+   - code-like-pro check_readability.py -> flagged 66 Python readability items
+     (missing docstrings, single-letter variables, long tray/ws functions).
+2. Real Bugs Found & Fixed During Manual Audit:
+   - Bug #1 (Moderate, messages.ts): handleAckDelivered & handleMarkRead allowed
+     the sender to mark their own 1:1 message as delivered/read. Fixed by
+     rejecting sender self-ACK/self-read (400 CANNOT_ACK_OWN_MESSAGE /
+     CANNOT_READ_OWN_MESSAGE) and adding a regression test in
+     messaging-and-contacts.test.ts.
+   - Bug #2 (Moderate, store.ts): deleteUserAndData() did not purge
+     self-conversations, their messages, idempotency keys, or delivery receipts.
+     Fixed and verified with regression assertions in
+     notifications-and-privacy.test.ts.
+   - Bug #3 (Moderate, pairing.ts + ChatsPanel.tsx + SharePanel.tsx): Added a
+     global rate-limit bucket (pairing:redeem:global) to complement per-IP
+     limits, and replaced Math.random() clientMessageId fallback with Web Crypto
+     crypto.getRandomValues().
+   - Readability Fixes (apps/windows-agent): Added docstrings, descriptive
+     variable names, and split tray.py into _run_pystray_tray and
+     _run_tkinter_window.
+
+Phase I Release Readiness Deliverables Created:
+- docs/PRIVACY.md (User privacy, retention & OS background limitation notice)
+- docs/runbooks/{01-api-and-websocket-outage.md,
+                 02-device-revocation-and-credential-leak.md,
+                 03-storage-and-retention-cleanup.md}
+- docs/readiness-checklist.md & docs/DEBT.md
+- apps/windows-agent/scripts/build_windows_exe.ps1 (PyInstaller + SHA-256)
+- code-exp.md (per-file explanations per code-like-pro Section 7a)
+- docs/gate-report.json & docs/verification-report.md (machine-executed)
+
+Post-gate bug fixes verified by gate_report.py --execute:
+- Bug #4 (apps/windows-agent/src/kigly_agent/startup.py): get_startup_status()
+  now handles WinError 5 PermissionError cleanly on locked HKCU Run keys,
+  fixing `kigly_agent doctor` (exit 0).
+- Bug #5 (apps/api/src/server.ts & messaging-and-contacts.test.ts): added
+  closeIdleConnections()/closeAllConnections() on shutdown and fixed TDZ
+  ordering of msgId in messaging-and-contacts.test.ts.
+- Machine-executed report saved to docs/verification-report.md (all 5 runnable
+  checks exited 0; 28/28 Node tests, 4/4 Python tests, 0 high hygiene issues).
+
+--------------------------------------------------------------------------------
+STEP 10: OFFICIAL KIGLY LOGO & CLICK-TO-SIGN-IN HOME PAGE
+--------------------------------------------------------------------------------
+Files created / updated:
+- apps/web/public/kigly-logo.png (exact byte-for-byte copy of user's uploaded logo)
+- apps/android/src/assets/kigly-logo.png (exact byte-for-byte copy)
+- apps/windows-agent/src/kigly_agent/assets/kigly-logo.png (exact byte-for-byte copy)
+- apps/web/index.html (added favicon link)
+- apps/web/src/components/KiglyLogo.tsx (renders /kigly-logo.png unchanged)
+- apps/web/src/pages/LandingHome.tsx (full-page click/tap/keyboard welcome screen)
+- apps/web/src/pages/AuthScreen.tsx (added Home back button)
+- apps/web/src/App.tsx (opens LandingHome first, transitions to AuthScreen on click)
+- apps/windows-agent/src/kigly_agent/tray.py (uses kigly-logo.png when pystray runs)
+
+Post-launch Browser Bug Fix (2026-12-05):
+- Bug #6 (apps/web/src/lib/api.ts & apps/android/src/lib/androidClient.ts):
+  Calling `this.fetchImpl(...)` bound `this` to the client instance, causing
+  Edge/Chrome to throw `Failed to execute 'fetch' on 'Window': Illegal
+  invocation`. Fixed by wrapping `fetchImpl` as `(input, init) => fetchImpl(input, init)`
+  in both constructors and adding a strict-`this` regression test in
+  apps/web/test/api-client.test.ts.
+
+Post-launch Home Page Polish (2026-12-05):
+- Updated `apps/web/src/styles/theme.css`, `apps/web/src/pages/LandingHome.tsx`, and `apps/web/src/components/KiglyLogo.tsx`:
+  - Removed the "Click the heart or anywhere on this page to sign in" pill while keeping click/tap/keyboard navigation anywhere on the page to open Sign In.
+  - Enlarged `KiglyLogo` to `size={460}` (responsive `maxWidth: 82vw`) inside `.kigly-heart-glow` and `.kigly-heart-img` with brightness/saturation enhancement and zero edits to `apps/web/public/kigly-logo.png`.
+  - Added three minimal, low-transparency pastel SVG wave layers with `@keyframes kigly-wave-slow`, `kigly-wave-reverse`, and `kigly-heart-breathe`.
+
+Logo Cutout & Static Centered Home Page (2026-12-05):
+- Extracted clean transparent (195x195) RGBA `kigly-logo.png` (removing the
+  off-white/pinkish background while preserving the heart and `Kigly` lettering)
+  across web, android, and windows-agent asset directories.
+- Updated `apps/web/src/pages/LandingHome.tsx` and `apps/web/src/styles/theme.css`
+  to remove wave animations, center the larger heart (`size={340}`) cleanly,
+  and display the tagline directly under it.
+
+Single-Server Packaging & Free Public Hosting Setup (2026-12-05):
+- Added `apps/api/src/lib/static-web.ts` and wired it into `apps/api/src/app.ts`
+  and `apps/api/src/config.ts` so the Node server serves the built `apps/web/dist`
+  frontend alongside `/api/*`, `/health/*`, and `/ws` on one port (`PORT` / `API_PORT`).
+- Added `scripts/start.mjs` and root `"build"` / `"start"` scripts in `package.json`,
+  plus `render.yaml` (Render free web service blueprint), `Dockerfile`,
+  `.dockerignore`, and `apps/api/test/static-web.test.ts`.

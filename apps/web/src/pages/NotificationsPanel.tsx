@@ -1,0 +1,252 @@
+import React, { useCallback, useEffect, useState } from "react";
+import type {
+  ContactRecord,
+  NotificationHistoryItem,
+  NotificationPreferenceRecord,
+} from "../../../../packages/shared/src/index.ts";
+import { ApiClientError, type KiglyApiClient } from "../lib/api.ts";
+
+export interface NotificationsPanelProps {
+  api: KiglyApiClient;
+  realtimeTick: number;
+}
+
+export function NotificationsPanel({
+  api,
+  realtimeTick,
+}: NotificationsPanelProps): React.ReactElement {
+  const [settings, setSettings] = useState<NotificationPreferenceRecord | null>(null);
+  const [history, setHistory] = useState<NotificationHistoryItem[]>([]);
+  const [contacts, setContacts] = useState<ContactRecord[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const loadAll = useCallback(async () => {
+    try {
+      const [sRes, hRes, cRes] = await Promise.all([
+        api.getNotificationSettings(),
+        api.listNotificationHistory(),
+        api.listContacts(),
+      ]);
+      setSettings(sRes.settings);
+      setHistory(hRes.notifications);
+      setContacts(cRes.contacts.filter((c) => c.status === "accepted"));
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not load notifications.");
+    }
+  }, [api]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll, realtimeTick]);
+
+  async function savePatch(
+    patch: Parameters<KiglyApiClient["updateNotificationSettings"]>[0],
+  ): Promise<void> {
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.updateNotificationSettings(patch);
+      setSettings(res.settings);
+      setNotice("Notification preferences saved.");
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not update preferences.");
+    }
+  }
+
+  async function handleMarkAllRead(): Promise<void> {
+    setError(null);
+    try {
+      await api.markAllNotificationsRead();
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not mark notifications read.");
+    }
+  }
+
+  return (
+    <>
+      {error && <div role="alert" className="kigly-banner kigly-banner-error">{error}</div>}
+      {notice && <div role="status" className="kigly-banner kigly-banner-success">{notice}</div>}
+
+      {settings && (
+        <div className="kigly-card">
+          <h1 style={{ marginTop: 0 }}>Notifications &amp; Quiet Hours</h1>
+          <p style={{ color: "var(--text-muted)" }}>
+            KIGLY respects your preferences and operating-system Focus/Do Not Disturb settings.
+            Disabled or quiet-hour messages are still stored safely for when you open KIGLY.
+          </p>
+
+          <div style={{ display: "grid", gap: 10, marginBottom: 16 }}>
+            <label>
+              <input
+                type="checkbox"
+                checked={settings.enabled}
+                onChange={(e) => savePatch({ enabled: e.target.checked })}
+              />{" "}
+              Enable KIGLY notifications
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={settings.showPreview}
+                onChange={(e) => savePatch({ showPreview: e.target.checked })}
+              />{" "}
+              Show message preview in alerts
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={settings.soundEnabled}
+                onChange={(e) => savePatch({ soundEnabled: e.target.checked })}
+              />{" "}
+              Notification sound
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={settings.messageAlertsEnabled}
+                onChange={(e) => savePatch({ messageAlertsEnabled: e.target.checked })}
+              />{" "}
+              Text message alerts
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={settings.imageAlertsEnabled}
+                onChange={(e) => savePatch({ imageAlertsEnabled: e.target.checked })}
+              />{" "}
+              Image arrival alerts
+            </label>
+          </div>
+
+          <h2>Quiet Hours</h2>
+          <label style={{ display: "block", marginBottom: 10 }}>
+            <input
+              type="checkbox"
+              checked={settings.quietHours.enabled}
+              onChange={(e) =>
+                savePatch({ quietHours: { enabled: e.target.checked } })
+              }
+            />{" "}
+            Silence alerts during quiet hours
+          </label>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
+            <label className="kigly-field">
+              <span>Start (HH:MM)</span>
+              <input
+                className="kigly-input"
+                value={settings.quietHours.startLocalTime}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    quietHours: { ...settings.quietHours, startLocalTime: e.target.value },
+                  })
+                }
+              />
+            </label>
+            <label className="kigly-field">
+              <span>End (HH:MM)</span>
+              <input
+                className="kigly-input"
+                value={settings.quietHours.endLocalTime}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    quietHours: { ...settings.quietHours, endLocalTime: e.target.value },
+                  })
+                }
+              />
+            </label>
+            <label className="kigly-field">
+              <span>Timezone (IANA)</span>
+              <input
+                className="kigly-input"
+                value={settings.quietHours.timezone}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    quietHours: { ...settings.quietHours, timezone: e.target.value },
+                  })
+                }
+              />
+            </label>
+          </div>
+          <button
+            type="button"
+            className="kigly-btn"
+            onClick={() => savePatch({ quietHours: settings.quietHours })}
+          >
+            Save quiet hours
+          </button>
+
+          {contacts.length > 0 && (
+            <div style={{ marginTop: 18 }}>
+              <h3>Per-contact mute</h3>
+              {contacts.map((c) => {
+                const isMuted = settings.mutedContactUserIds.includes(c.peerUserId);
+                return (
+                  <label key={c.id} style={{ display: "block", marginBottom: 6 }}>
+                    <input
+                      type="checkbox"
+                      checked={isMuted}
+                      onChange={(e) => {
+                        const nextMuted = e.target.checked
+                          ? [...settings.mutedContactUserIds, c.peerUserId]
+                          : settings.mutedContactUserIds.filter((id) => id !== c.peerUserId);
+                        void savePatch({ mutedContactUserIds: nextMuted });
+                      }}
+                    />{" "}
+                    Mute alerts from {c.nickname ?? c.peerDisplayName}
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="kigly-card">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <h2 style={{ marginTop: 0 }}>Notification History</h2>
+          <button
+            type="button"
+            className="kigly-btn kigly-btn-secondary"
+            onClick={handleMarkAllRead}
+          >
+            Mark all read
+          </button>
+        </div>
+
+        {history.length === 0 ? (
+          <p style={{ color: "var(--text-muted)" }}>No notifications yet.</p>
+        ) : (
+          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+            {history.map((item) => (
+              <li
+                key={item.id}
+                style={{
+                  padding: "10px 0",
+                  borderTop: "1px solid var(--border)",
+                  opacity: item.readAt ? 0.72 : 1,
+                }}
+              >
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <strong>{item.title}</strong>
+                  <span className="kigly-pill">{item.category}</span>
+                  {item.suppressedByPolicy && (
+                    <span className="kigly-pill">Delivered quietly</span>
+                  )}
+                </div>
+                <div>{item.body}</div>
+                <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+                  {new Date(item.createdAt).toLocaleString()}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
+  );
+}

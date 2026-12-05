@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=75.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kigly-windows-agent"
+version = "0.1.0"
+description = "KIGLY least-privilege Windows background receiving agent."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = []
+
+[project.optional-dependencies]
+tray = [
+  "pystray==0.19.5",
+  "Pillow==11.1.0",
+]
+
+[project.scripts]
+kigly-agent = "kigly_agent.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

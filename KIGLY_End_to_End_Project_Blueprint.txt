@@ -1,0 +1,838 @@
+KIGLY END-TO-END APPLICATION CONCEPT, REQUIREMENTS AND DEVELOPMENT
+BLUEPRINT Version: 1.0 Prepared: 4 December 2026
+
+============================================================ 1. PROJECT
+OVERVIEW ============================================================
+
+Project name: KIGLY Suggested tagline: “A little care, wherever you
+are.”
+
+KIGLY is a cross-device communication and sharing application designed
+to help people stay connected through messages, images and thoughtful
+notifications. It is intended for couples, friends, family members and
+anyone who wants a simple, personal way to communicate across devices.
+
+A user should be able to send a message or image from a phone or laptop
+to another authorised device, even when the recipient has closed the
+KIGLY application window. The application should receive and store the
+content in the background and show it when permitted by the recipient’s
+operating system and notification settings.
+
+KIGLY is not intended to secretly monitor, control or access another
+person’s device. Every device must be installed, paired and authorised
+by its owner. Users must be able to see connected devices, revoke access
+and control what notifications are displayed.
+
+Core idea: - Connect devices using a short-lived one-time pairing
+code. - Send and receive text messages. - Send and receive images. -
+Receive messages while the app window is closed, using an authorised
+background component. - View delivery status and message history. -
+Manage trusted devices and disconnect them whenever required. - Work
+across different networks and locations through the internet.
+
+Initial target platforms: 1. Windows laptop or desktop. 2. Android
+phone. 3. A web dashboard that can be opened from another laptop. 4.
+Other platforms, such as macOS and iOS, can be considered later.
+
+============================================================ 2. PROJECT
+GOALS ============================================================
+
+The main goals of KIGLY are:
+
+1.  Make it easy to connect two or more personally authorised devices.
+2.  Allow a user to send a message from a phone to a laptop and vice
+    versa.
+3.  Allow users to share images between paired devices.
+4.  Deliver content even if the recipient has closed the app window.
+5.  Provide clear online, offline, sent, delivered and read states.
+6.  Keep messages and files private through secure authentication and
+    encryption.
+7.  Give users control over notifications, privacy, connected devices
+    and stored content.
+8.  Provide a warm, friendly and simple interface rather than a
+    complicated technical dashboard.
+
+KIGLY should be useful without requiring the sender and recipient to be
+on the same Wi-Fi network. Internet connectivity is required for normal
+remote delivery.
+
+============================================================ 3. USERS
+AND DEVICE ROLES
+============================================================
+
+A KIGLY account may have multiple trusted devices.
+
+Example: - User’s Android phone - User’s Windows laptop - A second
+laptop - Another person’s phone or laptop, if that person accepts an
+invitation and pairing request
+
+Device roles: - Sender: the device from which a message or image is
+sent. - Recipient: the authorised device or account receiving it. -
+Paired device: a device that has completed the pairing and approval
+process. - Background agent: a small authorised program that runs on a
+computer to receive messages while its main application window is
+closed.
+
+Users should always know which account and devices are connected. A
+device must never be silently added to another person’s account.
+
+============================================================ 4. CORE
+FEATURES ============================================================
+
+4.1 ACCOUNT REGISTRATION AND LOGIN
+
+Users should be able to: - Create an account using an email address. -
+Verify their email address. - Sign in and sign out. - Reset a forgotten
+password. - View account details. - Change their password. - Sign out of
+other sessions. - Delete their account and request deletion of
+associated data.
+
+Recommended security: - Store passwords using a strong password-hashing
+algorithm such as Argon2id or bcrypt. - Never store plain-text
+passwords. - Use short-lived access tokens and securely managed refresh
+tokens. - Apply rate limits to login, verification and password-reset
+endpoints. - Provide multi-factor authentication as an optional later
+enhancement.
+
+4.2 ONE-TIME DEVICE PAIRING CODE
+
+This is one of KIGLY’s main features.
+
+Suggested pairing workflow:
+
+Step 1: On the device that is already signed in, the user selects “Add a
+device”.
+
+Step 2: KIGLY generates a random, single-use pairing code. For example:
+729481
+
+Step 3: The code is displayed with a countdown. It expires after
+approximately two minutes.
+
+Step 4: On the new device, the user selects “Connect a device” and
+enters the code.
+
+Step 5: The existing device displays a request showing the new device’s
+name and platform.
+
+Step 6: The account owner approves or rejects the request.
+
+Step 7: If approved, both devices are securely registered to the
+account. The temporary code is invalidated.
+
+Important pairing rules: - The code must be random, single-use and
+short-lived. - The server must rate-limit code attempts. - The code must
+not be treated as a permanent password. - A pairing code should be
+stored securely, preferably as a hash. - The approval screen must
+identify the device being added. - Users can revoke a paired device at
+any time. - Pairing should use encrypted HTTPS communication. - A QR
+code may be offered as an alternative to typing the code.
+
+A six-digit code is convenient, but it has limited entropy. Short
+expiry, rate limiting, approval and secure session creation are
+essential. For stronger security, use a longer code or QR-based pairing
+with a cryptographically random token.
+
+4.3 DEVICE DASHBOARD
+
+The dashboard should show: - Device name. - Device type and operating
+system. - Online or offline status. - Last active time. - Connection
+status. - Pending messages. - Available actions such as message, share
+image and disconnect.
+
+Example:
+
+MY CONNECTED DEVICES - My Windows Laptop Online - My Android Phone
+Online - Personal Laptop 2 Offline
+
+The interface must distinguish an actually connected device from a
+device that was merely active recently. Online status can be based on a
+heartbeat or active connection and should not be presented as perfectly
+instantaneous.
+
+4.4 TEXT MESSAGING
+
+Users should be able to: - Send a text message to one paired device or
+an authorised contact. - Receive messages in real time when online. -
+Receive queued messages when coming back online. - View sent, delivered
+and read indicators. - View message timestamps. - Reply to messages. -
+Copy or delete messages. - Search message history. - Choose whether read
+receipts are enabled.
+
+Suggested message states: - Sending: the sender’s device is uploading
+the message. - Sent: the server has accepted and stored the message. -
+Delivered: the recipient device has acknowledged receipt. - Read: the
+recipient has opened the message, if read receipts are enabled. -
+Failed: delivery could not be completed.
+
+Do not mark a message as delivered merely because the server accepted
+it. The receiving device should acknowledge successful receipt.
+
+4.5 IMAGE SHARING
+
+Users should be able to: - Select an image from their phone or
+computer. - Preview the image before sending. - Send the image to one or
+more authorised recipients. - View image previews and download the
+original. - See upload and delivery progress. - Cancel an upload before
+it completes. - Delete an image from their own history, subject to the
+app’s retention and recipient-copy rules.
+
+Image handling: - Validate file type and actual file content, not just
+the filename. - Set a configurable file-size limit. - Generate safe
+thumbnails. - Use private object storage rather than public image
+URLs. - Use short-lived, authorised download links. - Scan uploaded
+files for malicious content where practical. - Avoid exposing storage
+credentials in the app. - Explain that deleting a message cannot
+guarantee deletion of a copy already downloaded or saved by another
+user.
+
+Recommended initial limit: - Start with a configurable maximum of 10 MB
+per image. - Support common formats such as JPEG, PNG and WebP. - Add
+larger files and other formats only after testing.
+
+4.6 BACKGROUND MESSAGE RECEIVING
+
+KIGLY should continue receiving messages when the main application
+window is closed.
+
+Windows: - Provide a small background agent that starts when the user
+signs in, if the user enables this option. - The agent should connect
+securely to the KIGLY server. - It should receive message and image
+events. - It should store incoming items locally until the user opens
+KIGLY. - It may display a Windows notification when the user’s settings
+allow it. - Provide a visible tray icon or clear background-running
+indicator. - Provide an obvious pause, exit and uninstall option.
+
+Android: - Use supported Android background delivery mechanisms, such as
+Firebase Cloud Messaging (FCM), to notify the app of new content. - The
+app may need to fetch the actual message or image securely after
+receiving a push event. - Follow Android background execution, battery
+and notification permission rules.
+
+Important limitation: Closing an application window is different from
+force-stopping or uninstalling an app. Windows background services and
+Android background delivery have platform-specific restrictions. A
+force-stopped Android app may not receive normal app messages until it
+is opened again. Battery-saving modes, network restrictions and device
+shutdown can also delay delivery.
+
+KIGLY must not hide itself, evade operating-system controls, secretly
+reinstall itself or bypass security settings.
+
+4.7 NOTIFICATIONS AND DO NOT DISTURB
+
+KIGLY should respect the recipient’s notification preferences and
+operating-system controls.
+
+Notification settings should include: - Enable or disable KIGLY
+notifications. - Message preview on or off. - Sound on or off. - Quiet
+hours. - Per-contact or per-device notification preferences. - In-app
+notification history. - Optional notification categories, such as
+messages and image arrivals.
+
+Expected behaviour: - If the KIGLY window is closed but its background
+component is active, messages can still be received. - If the operating
+system permits notifications, KIGLY can display an alert. - If
+notifications are disabled, content can still be stored and shown inside
+KIGLY when the user opens it, provided background delivery is still
+permitted. - If Do Not Disturb or Focus mode suppresses alerts, KIGLY
+must not secretly bypass that choice. - If a device is offline, messages
+should remain queued on the server until delivery is possible, subject
+to retention limits.
+
+A key product promise should be reliable message delivery, not
+guaranteed interruption. KIGLY cannot guarantee that an alert will
+appear or make a sound when the user or operating system has disabled or
+suppressed notifications.
+
+4.8 MESSAGE AND IMAGE HISTORY
+
+Users should be able to: - View recent conversations. - Open a
+conversation to see messages and shared images. - Search messages. - See
+timestamps and delivery states. - Delete their own history. - Configure
+how long server-side content is retained.
+
+Possible retention choices: - 30 days - 90 days - Until manually deleted
+
+The final choices should be clearly explained. If content is end-to-end
+encrypted, the server may not be able to search message contents.
+
+4.9 CONTACTS AND CONNECTIONS
+
+Users should be able to: - Invite another person using a safe invitation
+link or code. - Accept or reject connection requests. - Give a
+connection a friendly display name. - Remove a connection. - Block
+unwanted requests. - Control which devices or people can send them
+content.
+
+Do not allow a person to send content to a device merely because they
+know its device name. The recipient must explicitly approve the
+connection.
+
+4.10 FILE AND TRANSFER MANAGEMENT
+
+For the first release, focus on images. Later versions may support: -
+PDFs - Documents - Audio files - Short videos - General file transfer
+
+Add: - Upload progress. - Download progress. - Transfer cancellation. -
+File-size limits. - Type validation. - Malware scanning where
+available. - Storage quotas. - Expiring download links.
+
+4.11 DEVICE AND ACCOUNT SECURITY CONTROLS
+
+Users should be able to: - View all paired devices. - Rename a device. -
+See last active time. - Revoke a device immediately. - Sign out all
+sessions. - Change account credentials. - Review recent account
+activity. - Report suspicious access.
+
+When a device is revoked: - Its access token and refresh token must be
+invalidated. - Its active real-time connections must be disconnected. -
+It must no longer be able to fetch new messages or files. - Pending
+delivery to that device should be handled according to the account’s
+rules.
+
+============================================================ 5. USER
+INTERFACE AND MAIN SCREENS
+============================================================
+
+KIGLY should have a warm, clean and modern visual identity.
+
+Suggested design: - Soft lavender, blush pink, warm white and a
+restrained dark text colour. - Rounded cards and buttons. - Simple
+icons. - Clear typography. - Subtle animations, without making the
+interface slow. - Accessible contrast and readable text. - Light and
+dark themes.
+
+Suggested navigation:
+
+1.  Home
+    -   Welcome message.
+    -   Connected devices.
+    -   Recent conversations.
+    -   Quick-send button.
+2.  Chats
+    -   Conversation list.
+    -   Message view.
+    -   Text composer.
+    -   Image attachment button.
+3.  Share
+    -   Choose recipient.
+    -   Select or capture image.
+    -   Preview and send.
+4.  Devices
+    -   Paired device list.
+    -   Online/offline state.
+    -   Add device.
+    -   Revoke device.
+5.  Notifications
+    -   Notification history.
+    -   Quiet hours.
+    -   Preview and sound preferences.
+6.  Settings
+    -   Account.
+    -   Privacy.
+    -   Security.
+    -   Storage.
+    -   Background operation.
+    -   Help and about.
+
+Suggested first-time experience: - Welcome screen. - Create account or
+sign in. - Explain how pairing works. - Pair a first device. - Ask the
+user to configure notifications. - Explain the background agent and
+request permission. - Show a successful connection screen.
+
+============================================================ 6.
+END-TO-END USER WORKFLOWS
+============================================================
+
+WORKFLOW A: REGISTER AND SIGN IN
+
+1.  User installs KIGLY.
+2.  User creates an account.
+3.  Server validates the details.
+4.  User verifies their email.
+5.  User signs in.
+6.  Server creates a secure session.
+7.  App opens the home dashboard.
+
+WORKFLOW B: PAIR A WINDOWS LAPTOP
+
+1.  User opens KIGLY on an already authorised device.
+2.  User selects Add Device.
+3.  Server creates a random, temporary pairing token.
+4.  App displays a short code and expiry countdown.
+5.  User opens KIGLY on the Windows laptop.
+6.  User enters the code.
+7.  Existing device displays the new laptop’s identity.
+8.  Account owner approves the request.
+9.  Server creates a device registration and secure credentials.
+10. Windows agent connects to the server.
+11. Both devices appear in the device dashboard.
+
+WORKFLOW C: SEND A MESSAGE FROM PHONE TO LAPTOP
+
+1.  User opens KIGLY on the phone.
+2.  User selects the paired laptop.
+3.  User types a message.
+4.  Phone sends the message to the backend over HTTPS.
+5.  Backend authenticates the sender and checks recipient permissions.
+6.  Backend stores the message.
+7.  If the laptop is online, the server sends a real-time event.
+8.  If the laptop is offline, the message remains queued.
+9.  Laptop agent receives the message and acknowledges it.
+10. Laptop stores the message locally.
+11. If permitted, Windows displays a notification.
+12. The message appears in KIGLY history.
+
+WORKFLOW D: SEND AN IMAGE
+
+1.  User selects a recipient.
+2.  User chooses an image.
+3.  App validates the file and displays a preview.
+4.  App requests permission to upload.
+5.  Server provides a short-lived upload authorisation.
+6.  Image is uploaded to private object storage.
+7.  Backend records image metadata and recipient permissions.
+8.  Recipient receives an event containing a secure reference to the
+    image.
+9.  Recipient fetches the image through an authorised, time-limited
+    download link.
+10. Recipient can preview or save it.
+
+WORKFLOW E: RECIPIENT IS OFFLINE
+
+1.  Sender sends a message or image.
+2.  Server stores the content and delivery metadata.
+3.  Server marks the item as sent or queued, not delivered.
+4.  Recipient device later reconnects.
+5.  Server checks the recipient’s authorised device identity.
+6.  Server sends pending events.
+7.  Recipient fetches authorised content and acknowledges receipt.
+8.  Server updates the delivery state.
+
+WORKFLOW F: REVOKE A DEVICE
+
+1.  User opens Devices.
+2.  User selects the device.
+3.  User selects Remove or Revoke.
+4.  App asks for confirmation.
+5.  Backend invalidates the device credentials.
+6.  Backend disconnects its active connection.
+7.  The revoked device can no longer receive account content.
+8.  The dashboard updates.
+
+============================================================ 7.
+TECHNICAL ARCHITECTURE
+============================================================
+
+Recommended initial architecture:
+
+A. FRONTEND - React for the web dashboard. - React Native for the
+Android application. - A Windows desktop shell may be added later if a
+packaged desktop experience is needed.
+
+B. BACKEND - Node.js with Express or Fastify. - Socket.IO for real-time
+events. - REST API for account, device, message and file operations. -
+Background job worker for queued delivery and cleanup.
+
+C. DATABASE - MongoDB for users, devices, conversations, message
+metadata and delivery records. - Add indexes for user ID, device ID,
+conversation ID, message timestamp and delivery state.
+
+D. FILE STORAGE - Private object storage such as Firebase Storage or an
+S3-compatible service. - Store file metadata and access permissions in
+the database. - Never expose permanent public links to private images.
+
+E. WINDOWS BACKGROUND AGENT - Python can be used for an initial
+prototype. - A packaged Windows application or Windows service can be
+considered after the prototype. - It should use secure authenticated
+connections and have clear user controls. - Do not assume that closing
+the desktop window means the background process has stopped.
+
+F. ANDROID PUSH DELIVERY - Firebase Cloud Messaging can be used to alert
+the Android app that new content is available. - Push payloads should
+contain minimal sensitive information. - The app should authenticate and
+fetch content from the backend.
+
+G. HOSTING - Deploy the API and real-time service to a reliable cloud
+host. - Use managed database and private file storage. - Configure
+HTTPS, monitoring, backups and environment secrets. - Do not put secret
+keys in frontend source code.
+
+HIGH-LEVEL ARCHITECTURE:
+
+Android App / React Web App / Windows Agent | HTTPS REST API | Node.js
+Backend | Authentication and Access | ————————- | | | MongoDB Socket.IO
+File Storage | | | ————————- | Delivery Queue | Push / Real-time Events
+| Authorised Recipient
+
+============================================================ 8.
+SUGGESTED DATABASE DESIGN
+============================================================
+
+The following is a conceptual design. Exact fields can be refined during
+implementation.
+
+USERS - _id - displayName - email - passwordHash - emailVerified -
+createdAt - updatedAt - accountStatus
+
+DEVICES - _id - userId - deviceName - platform - deviceType -
+devicePublicKey, if public-key device authentication is implemented -
+tokenHash or credential reference - lastSeenAt - createdAt - revokedAt -
+deviceStatus
+
+PAIRING_SESSIONS - _id - createdByUserId - pairingCodeHash - expiresAt -
+requestingDeviceName - requestingPlatform - approvedAt - usedAt - status
+
+CONVERSATIONS - _id - participantUserIds - createdAt - updatedAt
+
+MESSAGES - _id - conversationId - senderUserId - recipientUserId -
+messageType - textContent or encryptedPayload - attachmentId -
+createdAt - editedAt - deletedAt
+
+DELIVERY_RECEIPTS - _id - messageId - recipientDeviceId - sentAt -
+deliveredAt - readAt - deliveryStatus
+
+ATTACHMENTS - _id - ownerUserId - storageObjectKey - originalFileName -
+detectedMimeType - fileSize - checksum - createdAt - expiresAt -
+deletionStatus
+
+NOTIFICATION_PREFERENCES - _id - userId - deviceId - enabled -
+showPreview - soundEnabled - quietHours - updatedAt
+
+These records must be protected by server-side authorisation checks. A
+user must never be able to retrieve another user’s records by changing
+an ID in a request.
+
+============================================================ 9. API AND
+REAL-TIME EVENT PLAN
+============================================================
+
+Example REST API routes:
+
+AUTHENTICATION POST /api/auth/register POST /api/auth/login POST
+/api/auth/logout POST /api/auth/refresh POST /api/auth/forgot-password
+POST /api/auth/reset-password POST /api/auth/verify-email
+
+DEVICE PAIRING POST /api/pairing/create POST /api/pairing/redeem POST
+/api/pairing/approve POST /api/pairing/reject GET /api/devices PATCH
+/api/devices/:deviceId DELETE /api/devices/:deviceId
+
+MESSAGES POST /api/messages GET /api/conversations GET
+/api/conversations/:conversationId/messages PATCH
+/api/messages/:messageId/read DELETE /api/messages/:messageId
+
+ATTACHMENTS POST /api/attachments/upload-authorisation POST
+/api/attachments/complete GET
+/api/attachments/:attachmentId/download-authorisation DELETE
+/api/attachments/:attachmentId
+
+SETTINGS GET /api/settings/notifications PATCH
+/api/settings/notifications GET /api/account/activity
+
+Example real-time events: - device:online - device:offline -
+message:new - message:delivered - message:read - attachment:available -
+pairing:requested - pairing:approved - device:revoked
+
+The server must verify the identity and permissions of every socket
+connection and event. Never trust a user ID supplied only by the client.
+
+============================================================ 10.
+SECURITY AND PRIVACY REQUIREMENTS
+============================================================
+
+Security must be part of the first version, not something added at the
+end.
+
+Required protections: 1. HTTPS/TLS for all network communication. 2.
+Secure password hashing. 3. Short-lived access tokens and protected
+refresh tokens. 4. Device-specific credentials that can be revoked. 5.
+Rate limiting for login, pairing and upload endpoints. 6. Server-side
+authorisation for every message and attachment. 7. Random, expiring,
+single-use pairing codes. 8. Private file storage and time-limited
+download links. 9. File type and size validation. 10. Protection against
+common web vulnerabilities. 11. Secure storage of tokens on each
+platform. 12. Database backups and a defined deletion policy. 13. Audit
+records for important security events. 14. Clear privacy and consent
+information.
+
+End-to-end encryption: - Consider end-to-end encryption for private
+messages and images. - In an end-to-end encrypted design, content is
+encrypted on the sender’s device and decrypted only on authorised
+recipient devices. - The server should not hold the decryption keys. -
+Key management, device addition, device revocation and multi-device
+history become more complex. - Do not invent a custom encryption
+algorithm. Use established, reviewed cryptographic libraries and
+protocols. - If end-to-end encryption is not included in the first
+prototype, clearly disclose that the service processes or stores content
+and protect it with transport encryption and strict access controls.
+Plan E2EE before a public launch.
+
+Privacy rules: - Do not collect screenshots, keystrokes, camera or
+microphone data. - Do not silently access files outside the
+user-selected transfer. - Do not bypass DND, notification permissions or
+operating-system security. - Do not hide the background agent from the
+device owner. - Provide pause, disconnect, uninstall and account
+deletion options. - Explain what is stored, where it is stored and how
+long it is retained.
+
+============================================================ 11.
+IMPORTANT PLATFORM LIMITATIONS
+============================================================
+
+KIGLY can receive content in the background under supported conditions,
+but no application can guarantee uninterrupted delivery in every
+situation.
+
+Windows: - A background agent can run after the main window closes if
+configured and permitted. - The computer must be powered on and
+connected to the internet. - Windows notification settings and Focus/DND
+may suppress alerts. - If the user exits the agent, disables startup or
+shuts down the computer, immediate delivery is not possible. - Windows
+services should be designed with least privilege and should not run as
+administrator unless absolutely necessary.
+
+Android: - Push notifications can wake or alert an app in supported
+conditions. - Android may delay background work because of battery
+optimisation, network state or manufacturer-specific restrictions. -
+Notification permission may be denied. - DND may silence or suppress
+notifications. - Force-stopping an app can prevent normal background
+delivery until the user launches it again. - KIGLY must follow Android
+platform rules and must not use hidden or abusive workarounds.
+
+Internet: - Both devices need internet access for remote
+communication. - If a device is offline, the server can queue messages
+for later delivery. - Delivery time depends on connectivity and platform
+restrictions.
+
+============================================================ 12.
+DEVELOPMENT TECHNOLOGY RECOMMENDATION
+============================================================
+
+A practical stack for the first implementation:
+
+Web dashboard: - React - Vite - CSS or Tailwind CSS
+
+Backend: - Node.js - Express - Socket.IO - MongoDB with Mongoose
+
+Windows agent: - Python - WebSocket or Socket.IO client - Windows
+notification integration - Windows startup/background packaging
+
+Android app: - React Native - Firebase Cloud Messaging - Secure local
+token storage
+
+Storage: - Firebase Storage or private S3-compatible storage
+
+Testing: - Postman for API testing - Browser developer tools - Unit
+tests for backend services - Integration tests for pairing and
+delivery - Tests on real Windows and Android devices
+
+Deployment: - Cloud hosting for backend - Managed MongoDB - Private
+object storage - HTTPS domain - Centralised logs and error monitoring
+
+The stack can be adjusted if a platform-specific requirement makes
+another technology more reliable.
+
+============================================================ 13.
+DEVELOPMENT PHASES
+============================================================
+
+PHASE 1: PROJECT FOUNDATION - Finalise the KIGLY name and basic visual
+identity. - Create the project repository. - Set up React frontend. -
+Set up Node.js backend. - Connect MongoDB. - Configure environment
+variables. - Create the initial responsive dashboard.
+
+Deliverable: KIGLY opens and connects to its backend.
+
+PHASE 2: ACCOUNT SYSTEM - Registration. - Login and logout. - Email
+verification. - Password reset. - Secure session handling. - Basic
+account settings.
+
+Deliverable: Users can securely create and access accounts.
+
+PHASE 3: DEVICE PAIRING - Generate temporary pairing codes. - Redeem
+codes on another device. - Show device details for approval. - Approve
+or reject requests. - Register devices. - List and revoke devices.
+
+Deliverable: Two authorised devices can connect securely.
+
+PHASE 4: REAL-TIME TEXT MESSAGING - Create conversations. - Send and
+receive text. - Add real-time events. - Store messages. - Add sent and
+delivered states. - Add read receipts as an optional setting.
+
+Deliverable: Two paired devices can exchange messages.
+
+PHASE 5: IMAGE SHARING - Select and preview images. - Validate file type
+and size. - Upload to private storage. - Send attachment metadata. -
+Authorise downloads. - Display image previews and progress.
+
+Deliverable: Paired devices can share images.
+
+PHASE 6: WINDOWS BACKGROUND AGENT - Build a Windows agent. - Add secure
+device authentication. - Connect to the real-time service. - Receive
+messages while the main window is closed. - Store pending content
+safely. - Display notifications when allowed. - Add visible controls to
+pause or exit the agent.
+
+Deliverable: A Windows laptop can receive messages without keeping the
+KIGLY window open.
+
+PHASE 7: ANDROID APPLICATION - Build the Android interface. - Add
+account login. - Add device pairing. - Add chat and image sharing. -
+Integrate push delivery. - Add notification preferences. - Test
+background behaviour on real phones.
+
+Deliverable: Android and Windows can exchange messages and images.
+
+PHASE 8: OFFLINE DELIVERY - Add server-side pending-message queue. -
+Retry delivery safely. - Prevent duplicate message display. -
+Acknowledge successful receipt. - Add expiry and cleanup rules.
+
+Deliverable: Offline devices receive eligible queued content after
+reconnecting.
+
+PHASE 9: PRIVACY, SECURITY AND TESTING - Test account isolation. - Test
+revoked-device access. - Test invalid and expired pairing codes. - Test
+malicious or oversized uploads. - Test reconnects and duplicate
+events. - Test notification permissions and DND behaviour. - Test data
+deletion and backups. - Conduct a security review before public release.
+
+Deliverable: A tested release candidate.
+
+PHASE 10: DEPLOYMENT AND RELEASE - Deploy backend. - Configure database
+and storage. - Set up domain and HTTPS. - Package Windows agent. -
+Publish or distribute Android app through an appropriate channel. - Add
+support and privacy documentation. - Monitor errors and service health.
+
+Deliverable: A usable KIGLY release.
+
+============================================================ 14. TESTING
+CHECKLIST ============================================================
+
+ACCOUNT [ ] Registration works. [ ] Email verification works. [ ] Login
+and logout work. [ ] Password reset works. [ ] Invalid login attempts
+are rate-limited.
+
+PAIRING [ ] Valid code connects the correct device. [ ] Expired code is
+rejected. [ ] Used code cannot be reused. [ ] Invalid attempts are
+rate-limited. [ ] Approval is required. [ ] Revoked devices lose access.
+
+MESSAGES [ ] Phone can send to laptop. [ ] Laptop can send to phone. [ ]
+Laptop can send to another laptop. [ ] Messages appear in the correct
+conversation. [ ] Delivery status changes correctly. [ ] Reconnection
+does not create duplicate messages.
+
+IMAGES [ ] Valid image uploads successfully. [ ] Oversized files are
+rejected. [ ] Unsupported file types are rejected. [ ] Private image
+links require authorisation. [ ] Recipient can preview and download an
+image.
+
+BACKGROUND DELIVERY [ ] Windows receives while the main window is
+closed. [ ] Windows agent can be paused and exited. [ ] Android receives
+under supported background conditions. [ ] Offline messages are queued.
+[ ] Messages are delivered after reconnection. [ ] Notification settings
+are respected. [ ] DND and disabled notifications do not cause hidden
+bypasses.
+
+SECURITY [ ] One user cannot access another user’s messages. [ ] One
+user cannot download another user’s private files. [ ] Revoked
+credentials stop working. [ ] Secrets are not included in frontend code.
+[ ] Network traffic uses HTTPS. [ ] Sensitive data is not unnecessarily
+written to logs.
+
+============================================================ 15. MVP:
+WHAT TO BUILD FIRST
+============================================================
+
+Do not attempt to build every feature at once. The first version should
+prove the central idea.
+
+Recommended MVP features: 1. Account registration and login. 2. One-time
+device pairing with approval. 3. Connected-device dashboard. 4. Text
+messaging between two devices. 5. Image transfer between two devices. 6.
+Basic message history. 7. Online/offline status. 8. Windows background
+receiving. 9. Basic notification preferences. 10. Device revocation and
+logout.
+
+MVP success criteria: - A user can sign in on two devices. - The user
+can pair the devices using a temporary code. - A message sent from one
+device appears on the other. - An image sent from one device can be
+viewed on the other. - The Windows device can receive while the main
+KIGLY window is closed, provided its authorised background agent is
+running and the device is online. - An offline device receives queued
+content after reconnecting. - The owner can revoke a device and stop its
+access.
+
+Android should be developed after the backend, pairing and message
+workflows are stable, unless Android is selected as the first client for
+the prototype.
+
+============================================================ 16. FUTURE
+ENHANCEMENTS
+============================================================
+
+Possible future features: - End-to-end encrypted conversations. -
+QR-code pairing. - Voice notes. - Document and PDF sharing. - Short
+video sharing. - Reactions and message replies. - Scheduled messages. -
+Optional reminders and caring notes. - Custom notification sounds where
+supported. - Shared albums. - Multiple trusted contacts. - Per-contact
+quiet hours. - Desktop tray quick actions. - macOS and iOS support. -
+Message backup and secure export. - Optional self-hosted server for
+advanced users.
+
+Future features should be added only after the core communication and
+security functions are reliable.
+
+============================================================ 17.
+BRANDING AND PRODUCT EXPERIENCE
+============================================================
+
+Product name: KIGLY
+
+Suggested tagline: “A little care, wherever you are.”
+
+Brand personality: - Caring - Warm - Friendly - Personal - Trustworthy -
+Simple
+
+Suggested colours: - Soft lavender - Blush pink - Warm white - Deep
+charcoal for readable text
+
+Suggested logo direction: A simple symbol combining two connected
+devices or two connected shapes that form a subtle heart. The logo
+should remain recognisable as a small app icon.
+
+The product should feel welcoming, but its security and privacy controls
+must remain clear and professional.
+
+============================================================ 18. FINAL
+PROJECT SUMMARY
+============================================================
+
+KIGLY is a cross-platform, internet-connected messaging and
+image-sharing application that keeps authorised devices connected. It
+combines a mobile application, web dashboard, backend server and desktop
+background agent.
+
+Its central capabilities are: - Secure account access. - Temporary
+one-time device pairing. - Explicit approval of new devices. -
+Cross-device text messaging. - Image sharing. - Background message
+receiving. - Offline message queuing. - Delivery and read status. -
+Device and session management. - User-controlled notifications. -
+Privacy and security controls.
+
+The most important technical principle is that the application window
+does not need to remain open for supported background delivery. A
+separately authorised background component or platform push service
+handles incoming events. The operating system, network and user settings
+still determine whether an alert can be displayed.
+
+KIGLY must never secretly access or control another person’s device,
+bypass notification choices, or hide its background activity. Trust,
+consent and user control are essential parts of the product.
+
+Recommended first milestone: Build a working Windows-to-Windows
+prototype with account login, one-time pairing, text messaging, image
+transfer and a visible Windows background agent. Once this is stable,
+add Android and the web dashboard.
+
+END OF DOCUMENT

@@ -1,0 +1,395 @@
+:root {
+  --bg: #faf8f5;
+  --surface: #ffffff;
+  --lavender: #8c76d4;
+  --lavender-soft: #efeafd;
+  --blush: #e79bb5;
+  --blush-soft: #fdf1f5;
+  --text: #231f2e;
+  --text-muted: #5f5870;
+  --border: #e6e0f0;
+  --danger: #b42318;
+  --danger-soft: #fef3f2;
+  --success: #166534;
+  --success-soft: #ecfdf3;
+  --radius: 16px;
+  --shadow: 0 8px 28px rgba(35, 31, 46, 0.06);
+}
+
+[data-theme="dark"] {
+  --bg: #16141c;
+  --surface: #1f1c28;
+  --lavender: #a996ea;
+  --lavender-soft: #2a2438;
+  --blush: #d98fa8;
+  --blush-soft: #38242d;
+  --text: #f6f3fa;
+  --text-muted: #b7afc7;
+  --border: #342e44;
+  --danger: #fda29b;
+  --danger-soft: #3a1f24;
+  --success: #6ee7b7;
+  --success-soft: #1a3329;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--lavender);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.kigly-shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 240px 1fr;
+}
+
+@media (max-width: 780px) {
+  .kigly-shell {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kigly-sidebar {
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  padding: 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.kigly-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kigly-nav-btn {
+  text-align: left;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.kigly-nav-btn[aria-current="page"] {
+  background: var(--lavender-soft);
+  border-color: var(--lavender);
+  font-weight: 600;
+}
+
+.kigly-main {
+  padding: 28px;
+  max-width: 960px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.kigly-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 22px;
+  margin-bottom: 18px;
+}
+
+.kigly-btn {
+  padding: 10px 18px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: var(--lavender);
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kigly-btn-secondary {
+  background: var(--blush-soft);
+  color: var(--text);
+  border-color: var(--blush);
+}
+
+.kigly-btn-danger {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.kigly-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.kigly-input {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.kigly-banner {
+  padding: 12px 14px;
+  border-radius: 12px;
+  margin-bottom: 14px;
+  font-size: 0.94rem;
+}
+
+.kigly-banner-error {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+}
+
+.kigly-banner-success {
+  background: var(--success-soft);
+  color: var(--success);
+  border: 1px solid var(--success);
+}
+
+.kigly-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  background: var(--lavender-soft);
+  color: var(--text);
+}
+
+@keyframes kigly-cloud-glide {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+
+  100% {
+    transform: translate3d(calc(100vw + 960px), 0, 0);
+  }
+}
+
+.kigly-landing {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 100vh;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px;
+  cursor: pointer;
+  text-align: center;
+  background-color: #e9dde8;
+  background-image: url("/kigly-clouds-bg.jpg"),
+    linear-gradient(180deg, #cbbbd4 0%, #eee4ec 52%, #f5e5df 100%);
+  background-position: center center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+.kigly-cloud-drift-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.kigly-drifting-cloud {
+  position: absolute;
+  left: -480px;
+  height: auto;
+  pointer-events: none;
+  filter: blur(6px);
+  animation-name: kigly-cloud-glide;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.kigly-drifting-cloud-1 {
+  top: 7%;
+  width: 340px;
+  opacity: 0.48;
+  animation-duration: 58s;
+  animation-delay: -14s;
+}
+
+.kigly-drifting-cloud-2 {
+  top: 18%;
+  width: 420px;
+  opacity: 0.4;
+  animation-duration: 74s;
+  animation-delay: -42s;
+}
+
+.kigly-drifting-cloud-3 {
+  top: 30%;
+  width: 290px;
+  opacity: 0.36;
+  animation-duration: 52s;
+  animation-delay: -28s;
+}
+
+.kigly-drifting-cloud-4 {
+  top: 46%;
+  width: 390px;
+  opacity: 0.32;
+  animation-duration: 68s;
+  animation-delay: -51s;
+}
+
+.kigly-landing-content {
+  position: relative;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.kigly-logo-frame {
+  width: min(300px, 82vw);
+  height: 246px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kigly-landing-tagline {
+  margin: 6px 0 0;
+  font-family: Georgia, "Palatino Linotype", "Book Antiqua", serif;
+  font-size: clamp(1.1rem, 2.3vw, 1.38rem);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: #665775;
+}
+
+.kigly-ground-shadow {
+  width: min(260px, 60vw);
+  height: 18px;
+  margin-top: 20px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center,
+      rgba(92, 74, 114, 0.22) 0%,
+      rgba(92, 74, 114, 0.07) 52%,
+      rgba(92, 74, 114, 0) 76%);
+  pointer-events: none;
+}
+
+/* Landing Home minimal static pastel waves & centered transparent logo */
+.kigly-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.kigly-landing {
+  position: relative;
+  overflow: hidden;
+  min-height: 100vh;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 20px;
+  cursor: pointer;
+  text-align: center;
+  background: radial-gradient(
+    circle at 50% 45%,
+    #ffffff 0%,
+    #fcf8fc 50%,
+    #f6effb 100%
+  );
+}
+
+.kigly-wave-layer {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+}
+
+.kigly-wave-back {
+  bottom: 0;
+  height: 38vh;
+  opacity: 0.34;
+}
+
+.kigly-wave-mid {
+  bottom: 0;
+  height: 29vh;
+  opacity: 0.28;
+}
+
+.kigly-wave-front {
+  bottom: 0;
+  height: 21vh;
+  opacity: 0.22;
+}
+
+.kigly-heart-stage {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.kigly-heart-img {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 14px 28px rgba(138, 102, 218, 0.22));
+}
+
+.kigly-landing-tagline {
+  margin: 14px 0 0;
+  font-size: clamp(1.05rem, 2vw, 1.25rem);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: #63557f;
+}

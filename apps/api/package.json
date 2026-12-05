@@ -1,0 +1,16 @@
+{
+  "name": "@kigly/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "KIGLY REST & real-time API server (Node.js 24 TypeScript).",
+  "scripts": {
+    "dev": "node --watch src/server.ts",
+    "start": "node src/server.ts",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "node --check src/server.ts"
+  },
+  "dependencies": {
+    "@kigly/shared": "0.1.0"
+  }
+}

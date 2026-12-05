@@ -1,0 +1,275 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  SOCKET_EVENTS,
+  type QuietHoursConfig,
+} from "../../../../packages/shared/src/index.ts";
+import type { ApiConfig } from "../config.ts";
+import { generateId } from "../lib/crypto.ts";
+import { HttpError, readJsonBody, sendJson } from "../lib/http.ts";
+import { requireAuth } from "../middleware/auth.ts";
+import type { RealtimeHub } from "../realtime/ws-hub.ts";
+import type {
+  KiglyStore,
+  StoredMessage,
+  StoredNotificationPreference,
+} from "../store/store.ts";
+
+export interface SettingsRouteDeps {
+  config: ApiConfig;
+  store: KiglyStore;
+  hub: RealtimeHub;
+  now?: () => number;
+}
+
+const HHMM_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function defaultNotificationPref(
+  userId: string,
+  deviceId: string | null,
+  nowIso: string,
+): StoredNotificationPreference {
+  return {
+    id: `${userId}:${deviceId ?? "global"}`,
+    userId,
+    deviceId,
+    enabled: true,
+    showPreview: true,
+    soundEnabled: true,
+    messageAlertsEnabled: true,
+    imageAlertsEnabled: true,
+    mutedContactUserIds: [],
+    quietHours: {
+      enabled: false,
+      startLocalTime: "22:00",
+      endLocalTime: "07:00",
+      timezone: "UTC",
+    },
+    updatedAt: nowIso,
+  };
+}
+
+function isValidTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isInQuietHours(q: QuietHoursConfig, nowMs: number): boolean {
+  if (!q.enabled) return false;
+  const tz = isValidTimeZone(q.timezone) ? q.timezone : "UTC";
+  const formatted = new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(new Date(nowMs));
+  const localTime = formatted.startsWith("24:") ? `00:${formatted.slice(3)}` : formatted;
+
+  if (q.startLocalTime === q.endLocalTime) return false;
+  if (q.startLocalTime < q.endLocalTime) {
+    return localTime >= q.startLocalTime && localTime < q.endLocalTime;
+  }
+  return localTime >= q.startLocalTime || localTime < q.endLocalTime;
+}
+
+export function resolveEffectiveNotificationPref(
+  store: KiglyStore,
+  userId: string,
+  deviceId: string | null,
+  nowIso: string,
+): StoredNotificationPreference {
+  if (deviceId) {
+    const devPref = store.getNotificationPreference(userId, deviceId);
+    if (devPref) return devPref;
+  }
+  return store.getNotificationPreference(userId, null) ?? defaultNotificationPref(userId, null, nowIso);
+}
+
+export async function recordNotificationForMessage(
+  store: KiglyStore,
+  recipientUserId: string,
+  senderUserId: string,
+  msg: StoredMessage,
+  nowMs: number,
+): Promise<void> {
+  const nowIso = new Date(nowMs).toISOString();
+  const pref = resolveEffectiveNotificationPref(store, recipientUserId, null, nowIso);
+
+  const category = msg.messageType === "image" ? "image" : "message";
+  const categoryAllowed =
+    category === "image" ? pref.imageAlertsEnabled : pref.messageAlertsEnabled;
+  const muted = pref.mutedContactUserIds.includes(senderUserId);
+  const quiet = isInQuietHours(pref.quietHours, nowMs);
+  const suppressedByPolicy = !pref.enabled || !categoryAllowed || muted || quiet;
+
+  const sender = store.findUserById(senderUserId);
+  const title = sender && recipientUserId !== senderUserId ? sender.displayName : "KIGLY";
+  const body = !pref.showPreview
+    ? "New message"
+    : msg.messageType === "image"
+      ? msg.textContent
+        ? `Photo: ${msg.textContent}`
+        : "Sent a private image"
+      : (msg.textContent ?? "New message");
+
+  await store.appendNotificationHistory({
+    id: generateId(),
+    userId: recipientUserId,
+    category,
+    title,
+    body: body.slice(0, 160),
+    conversationId: msg.conversationId,
+    messageId: msg.id,
+    suppressedByPolicy,
+    readAt: null,
+    createdAt: nowIso,
+  });
+}
+
+export async function handleGetNotificationSettings(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  deps: SettingsRouteDeps,
+): Promise<void> {
+  const nowMs = (deps.now ?? Date.now)();
+  const { user, deviceId } = requireAuth(req, deps.config, deps.store, nowMs);
+  const requestedDeviceId = url.searchParams.get("deviceId") ?? deviceId;
+  if (requestedDeviceId) {
+    const dev = deps.store.findDeviceById(requestedDeviceId);
+    if (!dev || dev.userId !== user.id) {
+      throw new HttpError(404, "DEVICE_NOT_FOUND", "Device not found.");
+    }
+  }
+  const nowIso = new Date(nowMs).toISOString();
+  const settings = resolveEffectiveNotificationPref(
+    deps.store,
+    user.id,
+    requestedDeviceId,
+    nowIso,
+  );
+  sendJson(res, 200, { settings });
+}
+
+export async function handleUpdateNotificationSettings(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: SettingsRouteDeps,
+): Promise<void> {
+  const nowMs = (deps.now ?? Date.now)();
+  const { user } = requireAuth(req, deps.config, deps.store, nowMs);
+  const body = await readJsonBody(req);
+
+  const targetDeviceId =
+    typeof body.deviceId === "string" && body.deviceId.trim().length > 0
+      ? body.deviceId.trim()
+      : null;
+  if (targetDeviceId) {
+    const dev = deps.store.findDeviceById(targetDeviceId);
+    if (!dev || dev.userId !== user.id) {
+      throw new HttpError(404, "DEVICE_NOT_FOUND", "Device not found.");
+    }
+  }
+
+  const nowIso = new Date(nowMs).toISOString();
+  const existing =
+    deps.store.getNotificationPreference(user.id, targetDeviceId) ??
+    defaultNotificationPref(user.id, targetDeviceId, nowIso);
+
+  const next: StoredNotificationPreference = {
+    ...existing,
+    quietHours: { ...existing.quietHours },
+    mutedContactUserIds: [...existing.mutedContactUserIds],
+    updatedAt: nowIso,
+  };
+
+  if (body.enabled !== undefined) {
+    if (typeof body.enabled !== "boolean") throw new HttpError(400, "INVALID_INPUT", "enabled must be boolean.");
+    next.enabled = body.enabled;
+  }
+  if (body.showPreview !== undefined) {
+    if (typeof body.showPreview !== "boolean") throw new HttpError(400, "INVALID_INPUT", "showPreview must be boolean.");
+    next.showPreview = body.showPreview;
+  }
+  if (body.soundEnabled !== undefined) {
+    if (typeof body.soundEnabled !== "boolean") throw new HttpError(400, "INVALID_INPUT", "soundEnabled must be boolean.");
+    next.soundEnabled = body.soundEnabled;
+  }
+  if (body.messageAlertsEnabled !== undefined) {
+    if (typeof body.messageAlertsEnabled !== "boolean") {
+      throw new HttpError(400, "INVALID_INPUT", "messageAlertsEnabled must be boolean.");
+    }
+    next.messageAlertsEnabled = body.messageAlertsEnabled;
+  }
+  if (body.imageAlertsEnabled !== undefined) {
+    if (typeof body.imageAlertsEnabled !== "boolean") {
+      throw new HttpError(400, "INVALID_INPUT", "imageAlertsEnabled must be boolean.");
+    }
+    next.imageAlertsEnabled = body.imageAlertsEnabled;
+  }
+  if (body.mutedContactUserIds !== undefined) {
+    if (!Array.isArray(body.mutedContactUserIds) || body.mutedContactUserIds.some((x) => typeof x !== "string")) {
+      throw new HttpError(400, "INVALID_INPUT", "mutedContactUserIds must be an array of user IDs.");
+    }
+    next.mutedContactUserIds = Array.from(new Set(body.mutedContactUserIds));
+  }
+  if (body.quietHours !== undefined) {
+    if (typeof body.quietHours !== "object" || body.quietHours === null || Array.isArray(body.quietHours)) {
+      throw new HttpError(400, "INVALID_QUIET_HOURS", "quietHours must be an object.");
+    }
+    const qh = body.quietHours as Record<string, unknown>;
+    if (qh.enabled !== undefined) {
+      if (typeof qh.enabled !== "boolean") throw new HttpError(400, "INVALID_QUIET_HOURS", "quietHours.enabled must be boolean.");
+      next.quietHours.enabled = qh.enabled;
+    }
+    if (qh.startLocalTime !== undefined) {
+      if (typeof qh.startLocalTime !== "string" || !HHMM_REGEX.test(qh.startLocalTime)) {
+        throw new HttpError(400, "INVALID_QUIET_HOURS", "startLocalTime must be HH:MM (00:00–23:59).");
+      }
+      next.quietHours.startLocalTime = qh.startLocalTime;
+    }
+    if (qh.endLocalTime !== undefined) {
+      if (typeof qh.endLocalTime !== "string" || !HHMM_REGEX.test(qh.endLocalTime)) {
+        throw new HttpError(400, "INVALID_QUIET_HOURS", "endLocalTime must be HH:MM (00:00–23:59).");
+      }
+      next.quietHours.endLocalTime = qh.endLocalTime;
+    }
+    if (qh.timezone !== undefined) {
+      if (typeof qh.timezone !== "string" || !isValidTimeZone(qh.timezone)) {
+        throw new HttpError(400, "INVALID_TIMEZONE", "timezone must be a valid IANA timezone.");
+      }
+      next.quietHours.timezone = qh.timezone;
+    }
+  }
+
+  await deps.store.saveNotificationPreference(next);
+  deps.hub.emitToUser(user.id, SOCKET_EVENTS.notificationsUpdated, { settings: next });
+  sendJson(res, 200, { settings: next });
+}
+
+export async function handleListNotificationHistory(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: SettingsRouteDeps,
+): Promise<void> {
+  const nowMs = (deps.now ?? Date.now)();
+  const { user } = requireAuth(req, deps.config, deps.store, nowMs);
+  sendJson(res, 200, {
+    notifications: deps.store.listNotificationHistory(user.id, 50),
+  });
+}
+
+export async function handleMarkAllNotificationsRead(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: SettingsRouteDeps,
+): Promise<void> {
+  const nowMs = (deps.now ?? Date.now)();
+  const { user } = requireAuth(req, deps.config, deps.store, nowMs);
+  const nowIso = new Date(nowMs).toISOString();
+  await deps.store.markAllNotificationsRead(user.id, nowIso);
+  sendJson(res, 200, { markedReadAt: nowIso });
+}

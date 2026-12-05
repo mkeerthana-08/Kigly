@@ -1,0 +1,271 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
+import { createAppWithHub } from "../src/app.ts";
+import { loadConfig } from "../src/config.ts";
+import { createLogger } from "../src/lib/logger.ts";
+import { PrivateObjectStorage } from "../src/storage/object-storage.ts";
+import { KiglyStore } from "../src/store/store.ts";
+
+async function startTestServer(initialNowMs = Date.UTC(2026, 11, 5, 23, 30, 0)) {
+  const config = loadConfig({ NODE_ENV: "test", API_PORT: "4000" });
+  const store = new KiglyStore(null);
+  await store.init();
+  const objectStorage = new PrivateObjectStorage(null);
+  const logger = createLogger("error", true);
+  let fakeNow = initialNowMs;
+  const { server } = createAppWithHub({
+    config,
+    store,
+    objectStorage,
+    logger,
+    now: () => fakeNow,
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const { port } = server.address() as AddressInfo;
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    store,
+    objectStorage,
+    setNow: (ms: number) => {
+      fakeNow = ms;
+    },
+    close: () =>
+      new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
+  };
+}
+
+async function reqJson(
+  baseUrl: string,
+  method: string,
+  path: string,
+  body?: unknown,
+  token?: string,
+) {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers,
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  return { status: res.status, json: (await res.json()) as Record<string, any> };
+}
+
+async function createUser(baseUrl: string, email: string, displayName: string) {
+  const reg = await reqJson(baseUrl, "POST", "/api/auth/register", {
+    displayName,
+    email,
+    password: "kigly-notif-test-pass-1",
+  });
+  await reqJson(baseUrl, "POST", "/api/auth/verify-email", {
+    token: reg.json.devVerificationToken,
+  });
+  const login = await reqJson(baseUrl, "POST", "/api/auth/login", {
+    email,
+    password: "kigly-notif-test-pass-1",
+  });
+  return {
+    id: login.json.user.id as string,
+    token: login.json.accessToken as string,
+    refreshToken: login.json.refreshToken as string,
+  };
+}
+
+test("notification preferences, quiet hours suppression, preview hiding, and history read-all", async () => {
+  // 23:30 UTC
+  const srv = await startTestServer(Date.UTC(2026, 11, 5, 23, 30, 0));
+  try {
+    const alice = await createUser(srv.baseUrl, "alice-n@example.com", "Alice");
+    const bob = await createUser(srv.baseUrl, "bob-n@example.com", "Bob");
+
+    // Connect Alice & Bob
+    const inv = await reqJson(srv.baseUrl, "POST", "/api/contacts/invite", {}, alice.token);
+    const redeemed = await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/contacts/redeem",
+      { inviteCode: inv.json.inviteCode },
+      bob.token,
+    );
+    await reqJson(
+      srv.baseUrl,
+      "POST",
+      `/api/contacts/${redeemed.json.contact.id}/accept`,
+      {},
+      alice.token,
+    );
+    const conv = await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/conversations",
+      { recipientUserId: bob.id },
+      alice.token,
+    );
+    const convId = conv.json.conversation.id as string;
+
+    // Invalid quiet hours or timezone rejected
+    const badTime = await reqJson(
+      srv.baseUrl,
+      "PATCH",
+      "/api/settings/notifications",
+      { quietHours: { startLocalTime: "25:99" } },
+      bob.token,
+    );
+    assert.equal(badTime.status, 400);
+
+    const badTz = await reqJson(
+      srv.baseUrl,
+      "PATCH",
+      "/api/settings/notifications",
+      { quietHours: { timezone: "Mars/Olympus" } },
+      bob.token,
+    );
+    assert.equal(badTz.status, 400);
+
+    // Bob enables overnight quiet hours (22:00-07:00 UTC) and hides previews
+    const updated = await reqJson(
+      srv.baseUrl,
+      "PATCH",
+      "/api/settings/notifications",
+      {
+        showPreview: false,
+        quietHours: {
+          enabled: true,
+          startLocalTime: "22:00",
+          endLocalTime: "07:00",
+          timezone: "UTC",
+        },
+      },
+      bob.token,
+    );
+    assert.equal(updated.status, 200);
+
+    // Alice sends a message at 23:30 UTC -> stored in conversation, notification suppressed quietly
+    await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/messages",
+      {
+        conversationId: convId,
+        clientMessageId: "quiet-msg-1",
+        textContent: "Secret late night note",
+      },
+      alice.token,
+    );
+
+    const hist = await reqJson(srv.baseUrl, "GET", "/api/notifications/history", undefined, bob.token);
+    assert.equal(hist.status, 200);
+    assert.equal(hist.json.notifications.length, 1);
+    assert.equal(hist.json.notifications[0].suppressedByPolicy, true);
+    assert.equal(hist.json.notifications[0].body, "New message");
+
+    // Advance to 12:00 UTC (outside quiet hours) & refresh tokens -> not suppressed
+    srv.setNow(Date.UTC(2026, 11, 6, 12, 0, 0));
+    const aliceRef = await reqJson(srv.baseUrl, "POST", "/api/auth/refresh", {
+      refreshToken: alice.refreshToken,
+    });
+    const bobRef = await reqJson(srv.baseUrl, "POST", "/api/auth/refresh", {
+      refreshToken: bob.refreshToken,
+    });
+    alice.token = aliceRef.json.accessToken;
+    bob.token = bobRef.json.accessToken;
+
+    await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/messages",
+      {
+        conversationId: convId,
+        clientMessageId: "day-msg-2",
+        textContent: "Good afternoon!",
+      },
+      alice.token,
+    );
+    const hist2 = await reqJson(srv.baseUrl, "GET", "/api/notifications/history", undefined, bob.token);
+    assert.equal(hist2.status, 200);
+    assert.equal(hist2.json.notifications.length, 2);
+    assert.equal(hist2.json.notifications[0].suppressedByPolicy, false);
+
+    // Mark all notifications read
+    const markRead = await reqJson(srv.baseUrl, "POST", "/api/notifications/read-all", {}, bob.token);
+    assert.equal(markRead.status, 200);
+    const hist3 = await reqJson(srv.baseUrl, "GET", "/api/notifications/history", undefined, bob.token);
+    assert.ok(hist3.json.notifications.every((n: any) => n.readAt !== null));
+  } finally {
+    await srv.close();
+  }
+});
+
+test("account retention/read-receipt preferences, safe JSON export, and deletion purges blobs", async () => {
+  const srv = await startTestServer();
+  try {
+    const owner = await createUser(srv.baseUrl, "privacy@example.com", "PrivacyUser");
+
+    const prefs = await reqJson(
+      srv.baseUrl,
+      "PATCH",
+      "/api/account/preferences",
+      { retentionPolicy: "30d", readReceiptsEnabled: false },
+      owner.token,
+    );
+    assert.equal(prefs.status, 200);
+    assert.equal(prefs.json.user.retentionPolicy, "30d");
+    assert.equal(prefs.json.user.readReceiptsEnabled, false);
+
+    // Upload a PNG attachment to verify account deletion removes the blob from storage
+    const conv = await reqJson(srv.baseUrl, "POST", "/api/conversations", {}, owner.token);
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const upAuth = await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/attachments/upload-authorisation",
+      {
+        conversationId: conv.json.conversation.id,
+        fileName: "priv.png",
+        mimeType: "image/png",
+        fileSize: pngBytes.byteLength,
+      },
+      owner.token,
+    );
+    await fetch(`${srv.baseUrl}${upAuth.json.uploadUrl}`, {
+      method: "PUT",
+      headers: { "Content-Type": "image/png" },
+      body: pngBytes,
+    });
+    await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/attachments/complete",
+      { attachmentId: upAuth.json.attachmentId, clientMessageId: "priv-img-1" },
+      owner.token,
+    );
+
+    const att = srv.store.findAttachmentById(upAuth.json.attachmentId)!;
+    assert.ok(await srv.objectStorage.statObject(att.storageObjectKey));
+
+    // Export data contains user & messages, never passwordHash
+    const exp = await reqJson(srv.baseUrl, "GET", "/api/account/export", undefined, owner.token);
+    assert.equal(exp.status, 200);
+    assert.equal(exp.json.export.user.email, "privacy@example.com");
+    assert.equal(exp.json.export.user.passwordHash, undefined);
+    assert.equal(exp.json.export.messages.length, 1);
+
+    // Delete account -> deletes user, self-conversation, messages, and stored object blob
+    const convId = conv.json.conversation.id as string;
+    const del = await reqJson(
+      srv.baseUrl,
+      "DELETE",
+      "/api/account",
+      { password: "kigly-notif-test-pass-1" },
+      owner.token,
+    );
+    assert.equal(del.status, 200);
+    assert.equal(await srv.objectStorage.statObject(att.storageObjectKey), null);
+    assert.equal(srv.store.findConversationById(convId), null);
+    assert.equal(srv.store.listConversationMessages(convId).length, 0);
+  } finally {
+    await srv.close();
+  }
+});
