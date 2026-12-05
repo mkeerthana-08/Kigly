@@ -204,3 +204,12 @@ Created per `code-like-pro` Section 7a during the full codebase audit and Phase 
 → Connected to / integrated with: Git tracking & `render.yaml` deployment workflow.
 → Flow: `git add -A` ignores `.kigly-data/`, `node_modules/`, `dist/`, `.venv/`, and `.env*` automatically.
 → Logic & syntax explained: Matches existing `.docker-data/` ignore rule in `.gitignore`.
+
+
+### `README.md`  [modified — 2026-12-05]
+→ Purpose: Provide a clean, accurate GitHub landing README featuring the transparent KIGLY heart logo, feature summary, single-command dev & production usage, Render free deploy guide, environment table, and verified test commands.
+→ What I did: Replaced stale test counts (`28` -> `30`) and removed the obsolete custom-logo notice; added centered `apps/web/public/kigly-logo.png` header, `scripts/start.mjs` / `npm start` single-server docs, `render.yaml` / `Dockerfile` guidance, and `config.ts` env var table.
+→ Packages/imports used: Markdown / HTML header block for GitHub rendering.
+→ Connected to / integrated with: GitHub repo `https://github.com/mkeerthana-08/Kigly.git` landing page.
+→ Flow: Reader views GitHub repo -> sees centered transparent logo, quickstart (`npm run dev`), single-server deploy (`npm run build` / `npm start` / `render.yaml`), and verification commands (`npm test`, `npm run typecheck`, Python tests).
+→ Logic & syntax explained: Standard GitHub-Flavored Markdown with centered `<p align="center">` header so the logo and tagline sit cleanly at the top of the repo page.
