@@ -13,7 +13,7 @@ import type { PushDispatcherPort } from "../lib/push-dispatcher.ts";
 import type { SlidingWindowRateLimiter } from "../lib/rate-limiter.ts";
 import { requireAuth } from "../middleware/auth.ts";
 import type { RealtimeHub } from "../realtime/ws-hub.ts";
-import { recordNotificationForMessage } from "./settings.ts";
+import { recordAndEmitNotification } from "./settings.ts";
 import {
   signBlobToken,
   verifyBlobToken,
@@ -351,7 +351,15 @@ export async function handleCompleteUpload(
           });
         }
         if (uid !== user.id || conv.isSelfConversation) {
-          await recordNotificationForMessage(deps.store, uid, user.id, createdMessage, nowMs);
+          await recordAndEmitNotification(
+            deps.hub,
+            deps.store,
+            uid,
+            user.id,
+            deviceId,
+            createdMessage,
+            nowMs,
+          );
         }
       }
     }

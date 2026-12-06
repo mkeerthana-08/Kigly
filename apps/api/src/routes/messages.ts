@@ -11,7 +11,7 @@ import type { PushDispatcherPort } from "../lib/push-dispatcher.ts";
 import type { SlidingWindowRateLimiter } from "../lib/rate-limiter.ts";
 import { requireAuth } from "../middleware/auth.ts";
 import type { RealtimeHub } from "../realtime/ws-hub.ts";
-import { recordNotificationForMessage } from "./settings.ts";
+import { recordAndEmitNotification } from "./settings.ts";
 import type {
   KiglyStore,
   StoredConversation,
@@ -250,7 +250,7 @@ export async function handleSendMessage(
       deps.hub.emitToUser(uid, SOCKET_EVENTS.messageNew, { message });
     }
     if (uid !== user.id || conv.isSelfConversation) {
-      await recordNotificationForMessage(deps.store, uid, user.id, message, nowMs);
+      await recordAndEmitNotification(deps.hub, deps.store, uid, user.id, deviceId, message, nowMs);
     }
   }
 

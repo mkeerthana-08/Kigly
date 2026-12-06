@@ -237,3 +237,18 @@ Created per `code-like-pro` Section 7a during the full codebase audit and Phase 
   Create account (username + password) -> API hashes with scrypt & saves to `db.json` (`emailVerified: true`) -> auto-login issues JWT + refresh token -> future Sign In matches `usernameIndex` + `verifyPassword`.
 → Logic & syntax explained:
   • Indexing `username` in lowercase (`usernameIndex`) guarantees case-insensitive uniqueness and login while preserving the user's preferred casing in `displayName`.
+
+
+### `packages/shared/src/constants.ts`, `apps/api/src/routes/settings.ts`, `apps/api/src/routes/messages.ts`, `apps/api/src/routes/attachments.ts`, `apps/api/src/app.ts`, `apps/windows-agent/src/kigly_agent/agent.py`, `apps/web/public/sw.js`, `apps/web/src/lib/notifications.ts`, `apps/web/src/lib/api.ts`, `apps/web/src/main.tsx`, `apps/web/src/pages/DashboardShell.tsx`, `apps/web/src/pages/NotificationsPanel.tsx`, `apps/web/src/styles/theme.css` & `apps/api/test/notifications-and-privacy.test.ts`  [created/modified — 2026-12-06]
+→ Purpose: Deliver real pop-up notifications and soft alert sound across every device (desktop browsers, mobile/Android browsers via Service Worker fallback, in-app floating toasts, and Windows agent) while strictly respecting DND / Quiet Hours, muted contacts, category toggles, and preview privacy.
+→ What I did:
+  - Added `notificationAlert` (`"notification:alert"`) to `SOCKET_EVENTS`, implemented `recordAndEmitNotification` + `POST /api/notifications/test` (`handleSendTestNotification`) in `settings.ts`, and wired it into `messages.ts`, `attachments.ts`, `app.ts`, and `agent.py` (for test pop-ups).
+  - Created `apps/web/public/sw.js` and `apps/web/src/lib/notifications.ts` (`showDevicePopupNotification` with Service Worker `showNotification` fallback for Android browsers + Web Audio `playNotificationChime`), registered `/sw.js` in `main.tsx`, added tab self-echo deduplication (`recentlySentMessageIds`) + `sendTestNotification()` to `api.ts`.
+  - Added auto-reconnecting WebSocket subscription, floating `.kigly-toast-stack` in-app popup toasts, OS browser notification triggering, and permission banner to `DashboardShell.tsx`; added Device Pop-up Alerts status + **"Enable pop-ups"** and **"Send test pop-up"** controls to `NotificationsPanel.tsx`; styled `.kigly-toast-stack` / `.kigly-toast` in `theme.css`.
+  - Added DND suppression and real-time `notification:alert` WebSocket integration tests in `apps/api/test/notifications-and-privacy.test.ts`.
+→ Packages/imports used: Browser Notification API, Service Worker API, Web Audio API, RFC 6455 WebSocket.
+→ Connected to / integrated with: `messages.ts` / `attachments.ts` / `settings.ts` -> `RealtimeHub` -> `DashboardShell.tsx` + `agent.py`.
+→ Flow:
+  Message / image / test alert -> `recordAndEmitNotification` checks enabled, category, mute, Quiet Hours -> if allowed, emits `notification:alert` -> signed-in browsers show floating toast + OS/ServiceWorker popup + chime (if soundEnabled); if DND active, stored silently as `Delivered quietly`.
+→ Logic & syntax explained:
+  • Using Service Worker `registration.showNotification` when available ensures Android browsers display OS popups instead of throwing `Illegal constructor` on `new Notification()`, while in-app toasts guarantee visual alerts on every browser even without OS permission.

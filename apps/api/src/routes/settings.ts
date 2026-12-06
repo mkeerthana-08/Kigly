@@ -11,6 +11,7 @@ import type { RealtimeHub } from "../realtime/ws-hub.ts";
 import type {
   KiglyStore,
   StoredMessage,
+  StoredNotificationHistory,
   StoredNotificationPreference,
 } from "../store/store.ts";
 
@@ -94,7 +95,7 @@ export async function recordNotificationForMessage(
   senderUserId: string,
   msg: StoredMessage,
   nowMs: number,
-): Promise<void> {
+): Promise<{ item: StoredNotificationHistory; soundEnabled: boolean }> {
   const nowIso = new Date(nowMs).toISOString();
   const pref = resolveEffectiveNotificationPref(store, recipientUserId, null, nowIso);
 
@@ -115,7 +116,7 @@ export async function recordNotificationForMessage(
         : "Sent a private image"
       : (msg.textContent ?? "New message");
 
-  await store.appendNotificationHistory({
+  const item: StoredNotificationHistory = {
     id: generateId(),
     userId: recipientUserId,
     category,
@@ -126,7 +127,37 @@ export async function recordNotificationForMessage(
     suppressedByPolicy,
     readAt: null,
     createdAt: nowIso,
-  });
+  };
+  await store.appendNotificationHistory(item);
+  return { item, soundEnabled: pref.soundEnabled };
+}
+
+export async function recordAndEmitNotification(
+  hub: RealtimeHub,
+  store: KiglyStore,
+  recipientUserId: string,
+  senderUserId: string,
+  senderDeviceId: string | null,
+  msg: StoredMessage,
+  nowMs: number,
+): Promise<StoredNotificationHistory> {
+  const { item, soundEnabled } = await recordNotificationForMessage(
+    store,
+    recipientUserId,
+    senderUserId,
+    msg,
+    nowMs,
+  );
+  if (!item.suppressedByPolicy) {
+    hub.emitToUser(recipientUserId, SOCKET_EVENTS.notificationAlert, {
+      notification: item,
+      soundEnabled,
+      senderUserId,
+      senderDeviceId,
+      isTest: false,
+    });
+  }
+  return item;
 }
 
 export async function handleGetNotificationSettings(
@@ -272,4 +303,46 @@ export async function handleMarkAllNotificationsRead(
   const nowIso = new Date(nowMs).toISOString();
   await deps.store.markAllNotificationsRead(user.id, nowIso);
   sendJson(res, 200, { markedReadAt: nowIso });
+}
+
+export async function handleSendTestNotification(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: SettingsRouteDeps,
+): Promise<void> {
+  const nowMs = (deps.now ?? Date.now)();
+  const { user, deviceId } = requireAuth(req, deps.config, deps.store, nowMs);
+  const nowIso = new Date(nowMs).toISOString();
+  const pref = resolveEffectiveNotificationPref(deps.store, user.id, deviceId, nowIso);
+  const suppressedByPolicy = !pref.enabled || isInQuietHours(pref.quietHours, nowMs);
+
+  const item: StoredNotificationHistory = {
+    id: generateId(),
+    userId: user.id,
+    category: "message",
+    title: "KIGLY",
+    body: pref.showPreview ? "Test pop-up notification across your devices." : "New message",
+    conversationId: "test",
+    messageId: generateId(),
+    suppressedByPolicy,
+    readAt: null,
+    createdAt: nowIso,
+  };
+  await deps.store.appendNotificationHistory(item);
+
+  if (!suppressedByPolicy) {
+    deps.hub.emitToUser(user.id, SOCKET_EVENTS.notificationAlert, {
+      notification: item,
+      soundEnabled: pref.soundEnabled,
+      senderUserId: user.id,
+      senderDeviceId: deviceId,
+      isTest: true,
+    });
+  }
+
+  sendJson(res, 200, {
+    sent: !suppressedByPolicy,
+    suppressedByPolicy,
+    notification: item,
+  });
 }

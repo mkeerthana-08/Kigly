@@ -336,12 +336,10 @@ input {
   padding: 24px 20px;
   cursor: pointer;
   text-align: center;
-  background: radial-gradient(
-    circle at 50% 45%,
-    #ffffff 0%,
-    #fcf8fc 50%,
-    #f6effb 100%
-  );
+  background: radial-gradient(circle at 50% 45%,
+      #ffffff 0%,
+      #fcf8fc 50%,
+      #f6effb 100%);
 }
 
 .kigly-wave-layer {
@@ -392,4 +390,28 @@ input {
   font-weight: 500;
   letter-spacing: 0.02em;
   color: #63557f;
+}
+
+
+/* Floating in-app popup notifications */
+.kigly-toast-stack {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.kigly-toast {
+  pointer-events: auto;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--lavender);
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-shadow: 0 12px 32px rgba(35, 31, 46, 0.16);
 }

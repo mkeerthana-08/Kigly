@@ -3,11 +3,20 @@ import {
   APP_NAME,
   APP_TAGLINE,
   RETENTION_POLICIES,
+  SOCKET_EVENTS,
+  type NotificationHistoryItem,
   type RetentionPolicy,
   type UserProfile,
 } from "../../../../packages/shared/src/index.ts";
 import { KiglyLogo } from "../components/KiglyLogo.tsx";
 import { ApiClientError, type AuditActivityItem, type KiglyApiClient } from "../lib/api.ts";
+import {
+  getBrowserNotificationPermission,
+  playNotificationChime,
+  requestBrowserNotificationPermission,
+  showDevicePopupNotification,
+  type BrowserNotificationState,
+} from "../lib/notifications.ts";
 import { ChatsPanel } from "./ChatsPanel.tsx";
 import { DevicesPanel } from "./DevicesPanel.tsx";
 import { NotificationsPanel } from "./NotificationsPanel.tsx";
@@ -43,6 +52,11 @@ export function DashboardShell({
   const [profile, setProfile] = useState<UserProfile>(user);
   const [apiReady, setApiReady] = useState<string>("Checking...");
   const [realtimeTick, setRealtimeTick] = useState(0);
+  const [toasts, setToasts] = useState<Array<{ id: string; title: string; body: string }>>([]);
+  const [notifPermission, setNotifPermission] = useState<BrowserNotificationState>(
+    getBrowserNotificationPermission,
+  );
+  const [dismissedPrompt, setDismissedPrompt] = useState(false);
   const [activity, setActivity] = useState<AuditActivityItem[]>([]);
   const [currentPw, setCurrentPw] = useState("");
   const [newPw, setNewPw] = useState("");
@@ -56,19 +70,78 @@ export function DashboardShell({
       .then((h) => setApiReady(h.status === "ready" ? "Connected" : "Degraded"))
       .catch(() => setApiReady("Offline"));
 
-    const ws = api.openRealtimeSocket(
-      () => setRealtimeTick((t) => t + 1),
-      (code) => {
-        if (code === 4001 || code === 4002) {
-          api.setSession(null);
-          onSignedOut();
-        }
-      },
-    );
+    let disposed = false;
+    let activeWs: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let backoffMs = 1500;
+    const toastTimers = new Set<ReturnType<typeof setTimeout>>();
+
+    const connect = () => {
+      if (disposed) return;
+      activeWs = api.openRealtimeSocket(
+        (ev) => {
+          backoffMs = 1500;
+          setRealtimeTick((t) => t + 1);
+          if (ev.event === SOCKET_EVENTS.notificationAlert) {
+            const payload = ev.data as {
+              notification?: NotificationHistoryItem;
+              soundEnabled?: boolean;
+              isTest?: boolean;
+            };
+            const notif = payload.notification;
+            if (!notif || notif.suppressedByPolicy) return;
+            if (!payload.isTest && notif.messageId && api.wasRecentlySentByTab(notif.messageId)) return;
+
+            const toastId = notif.id;
+            setToasts((prev) => [
+              { id: toastId, title: notif.title, body: notif.body },
+              ...prev.filter((x) => x.id !== toastId).slice(0, 3),
+            ]);
+            const timer = setTimeout(() => {
+              toastTimers.delete(timer);
+              setToasts((prev) => prev.filter((x) => x.id !== toastId));
+            }, 6500);
+            toastTimers.add(timer);
+
+            void showDevicePopupNotification({
+              title: notif.title,
+              body: notif.body,
+              tag: notif.messageId ?? notif.id,
+              onFocusApp: () => setTab(payload.isTest ? "notifications" : "chats"),
+            });
+            if (payload.soundEnabled) {
+              playNotificationChime();
+            }
+          }
+        },
+        (code) => {
+          if (disposed) return;
+          if (code === 4001 || code === 4002) {
+            api.setSession(null);
+            onSignedOut();
+            return;
+          }
+          reconnectTimer = setTimeout(() => {
+            backoffMs = Math.min(15_000, backoffMs * 2);
+            connect();
+          }, backoffMs);
+        },
+      );
+    };
+
+    connect();
     return () => {
-      ws?.close();
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      for (const t of toastTimers) clearTimeout(t);
+      activeWs?.close();
     };
   }, [api, onSignedOut]);
+
+  async function handleEnableDevicePopups(): Promise<void> {
+    const perm = await requestBrowserNotificationPermission();
+    setNotifPermission(perm);
+  }
 
   useEffect(() => {
     if (tab === "settings") {
@@ -181,6 +254,42 @@ export function DashboardShell({
       </aside>
 
       <main className="kigly-main">
+        {toasts.length > 0 && (
+          <div className="kigly-toast-stack" role="status" aria-live="polite">
+            {toasts.map((t) => (
+              <div key={t.id} className="kigly-toast">
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <KiglyLogo size={22} />
+                  <strong style={{ flex: 1, fontSize: "0.95rem" }}>{t.title}</strong>
+                  <button
+                    type="button"
+                    className="kigly-btn kigly-btn-secondary"
+                    style={{ padding: "4px 10px", fontSize: "0.8rem" }}
+                    onClick={() => {
+                      setToasts((prev) => prev.filter((x) => x.id !== t.id));
+                      setTab("chats");
+                    }}
+                  >
+                    Open
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Dismiss notification"
+                    className="kigly-btn kigly-btn-secondary"
+                    style={{ padding: "4px 8px", fontSize: "0.8rem" }}
+                    onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
+                  >
+                    ×
+                  </button>
+                </div>
+                <div style={{ marginTop: 6, fontSize: "0.9rem", color: "var(--text-muted)" }}>
+                  {t.body}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
         {tab === "home" && (
           <>
             <div className="kigly-card">
@@ -194,6 +303,33 @@ export function DashboardShell({
                 <span className="kigly-pill">Backend: {apiReady}</span>
               </div>
             </div>
+
+            {notifPermission === "default" && !dismissedPrompt && (
+              <div className="kigly-card" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                <div>
+                  <strong>Device pop-up notifications</strong>
+                  <div style={{ fontSize: "0.9rem", color: "var(--text-muted)" }}>
+                    Allow pop-ups on this device so alerts show even when KIGLY is minimized.
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="kigly-btn"
+                    onClick={() => void handleEnableDevicePopups()}
+                  >
+                    Enable pop-ups
+                  </button>
+                  <button
+                    type="button"
+                    className="kigly-btn kigly-btn-secondary"
+                    onClick={() => setDismissedPrompt(true)}
+                  >
+                    Later
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="kigly-card">
               <h2>Quick Actions</h2>

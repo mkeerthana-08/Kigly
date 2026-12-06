@@ -74,6 +74,7 @@ import {
   handleGetNotificationSettings,
   handleListNotificationHistory,
   handleMarkAllNotificationsRead,
+  handleSendTestNotification,
   handleUpdateNotificationSettings,
 } from "./routes/settings.ts";
 import type { KiglyStore } from "./store/store.ts";
@@ -186,6 +187,9 @@ export function createAppWithHub(deps: AppDependencies): KiglyAppInstance {
           return;
         case "POST /api/notifications/read-all":
           await handleMarkAllNotificationsRead(req, res, routeDeps);
+          return;
+        case "POST /api/notifications/test":
+          await handleSendTestNotification(req, res, routeDeps);
           return;
         case "POST /api/pairing/create":
           await handleCreatePairing(req, res, routeDeps);

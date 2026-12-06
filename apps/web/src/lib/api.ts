@@ -54,6 +54,7 @@ export class ApiClientError extends Error {
 export class KiglyApiClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly recentlySentMessageIds = new Set<string>();
   private session: AuthSession | null = null;
   private refreshInFlight: Promise<AuthSession> | null = null;
 
@@ -61,6 +62,19 @@ export class KiglyApiClient {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     // Wrap fetchImpl so calling this.fetchImpl(...) never binds `this` to KiglyApiClient (avoids browser Illegal invocation).
     this.fetchImpl = (input, init) => fetchImpl(input, init);
+  }
+
+  private rememberSentMessage(messageId: string | undefined): void {
+    if (!messageId) return;
+    this.recentlySentMessageIds.add(messageId);
+    if (this.recentlySentMessageIds.size > 200) {
+      const oldest = this.recentlySentMessageIds.values().next().value;
+      if (oldest) this.recentlySentMessageIds.delete(oldest);
+    }
+  }
+
+  wasRecentlySentByTab(messageId: string): boolean {
+    return this.recentlySentMessageIds.has(messageId);
   }
 
   getSession(): AuthSession | null {
@@ -438,16 +452,18 @@ export class KiglyApiClient {
     );
   }
 
-  sendMessage(input: {
+  async sendMessage(input: {
     conversationId: string;
     clientMessageId: string;
     textContent: string;
     replyToMessageId?: string;
   }): Promise<{ message: MessageRecord; duplicate: boolean }> {
-    return this.rawRequest("/api/messages", {
+    const res = await this.rawRequest<{ message: MessageRecord; duplicate: boolean }>("/api/messages", {
       method: "POST",
       body: JSON.stringify(input),
     });
+    this.rememberSentMessage(res.message?.id);
+    return res;
   }
 
   listPendingMessages(): Promise<{ messages: MessageRecord[] }> {
@@ -508,15 +524,20 @@ export class KiglyApiClient {
     return this.parseResponse(res);
   }
 
-  completeAttachmentUpload(input: {
+  async completeAttachmentUpload(input: {
     attachmentId: string;
     clientMessageId?: string;
     caption?: string;
   }): Promise<{ attachment: AttachmentRecord; message: MessageRecord | null }> {
-    return this.rawRequest("/api/attachments/complete", {
-      method: "POST",
-      body: JSON.stringify(input),
-    });
+    const res = await this.rawRequest<{ attachment: AttachmentRecord; message: MessageRecord | null }>(
+      "/api/attachments/complete",
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    );
+    this.rememberSentMessage(res.message?.id);
+    return res;
   }
 
   async getAttachmentDownloadUrl(attachmentId: string): Promise<{
@@ -581,6 +602,14 @@ export class KiglyApiClient {
 
   markAllNotificationsRead(): Promise<{ markedReadAt: string }> {
     return this.rawRequest("/api/notifications/read-all", { method: "POST", body: "{}" });
+  }
+
+  sendTestNotification(): Promise<{
+    sent: boolean;
+    suppressedByPolicy: boolean;
+    notification: NotificationHistoryItem;
+  }> {
+    return this.rawRequest("/api/notifications/test", { method: "POST", body: "{}" });
   }
 
   updateAccountPreferences(patch: {

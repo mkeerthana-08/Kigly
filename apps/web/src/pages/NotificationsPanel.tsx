@@ -5,6 +5,11 @@ import type {
   NotificationPreferenceRecord,
 } from "../../../../packages/shared/src/index.ts";
 import { ApiClientError, type KiglyApiClient } from "../lib/api.ts";
+import {
+  getBrowserNotificationPermission,
+  requestBrowserNotificationPermission,
+  type BrowserNotificationState,
+} from "../lib/notifications.ts";
 
 export interface NotificationsPanelProps {
   api: KiglyApiClient;
@@ -18,6 +23,10 @@ export function NotificationsPanel({
   const [settings, setSettings] = useState<NotificationPreferenceRecord | null>(null);
   const [history, setHistory] = useState<NotificationHistoryItem[]>([]);
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
+  const [permission, setPermission] = useState<BrowserNotificationState>(
+    getBrowserNotificationPermission,
+  );
+  const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -64,10 +73,74 @@ export function NotificationsPanel({
     }
   }
 
+  async function handleEnablePopups(): Promise<void> {
+    const nextPerm = await requestBrowserNotificationPermission();
+    setPermission(nextPerm);
+    if (nextPerm === "granted") {
+      setNotice("Device pop-ups enabled for this browser.");
+    } else if (nextPerm === "denied") {
+      setError("Browser blocked pop-ups. Allow notifications in site settings.");
+    }
+  }
+
+  async function handleSendTestPopup(): Promise<void> {
+    setError(null);
+    setNotice(null);
+    setTesting(true);
+    try {
+      const res = await api.sendTestNotification();
+      if (res.suppressedByPolicy) {
+        setNotice("DND / Quiet Hours is active — test alert logged quietly in Notification History.");
+      } else {
+        setNotice("Test pop-up sent to all your active devices.");
+      }
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not send test pop-up.");
+    } finally {
+      setTesting(false);
+    }
+  }
+
   return (
     <>
       {error && <div role="alert" className="kigly-banner kigly-banner-error">{error}</div>}
       {notice && <div role="status" className="kigly-banner kigly-banner-success">{notice}</div>}
+
+      <div className="kigly-card">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <h2 style={{ margin: "0 0 4px" }}>Device Pop-up Alerts</h2>
+            <div style={{ fontSize: "0.9rem", color: "var(--text-muted)" }}>
+              Status on this device:{" "}
+              <strong>
+                {permission === "granted"
+                  ? "Enabled (OS + in-app pop-ups)"
+                  : permission === "denied"
+                    ? "Blocked in browser (in-app pop-ups still show)"
+                    : permission === "default"
+                      ? "Permission not granted yet (in-app pop-ups active)"
+                      : "In-app pop-ups active"}
+              </strong>
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {permission === "default" && (
+              <button type="button" className="kigly-btn" onClick={() => void handleEnablePopups()}>
+                Enable pop-ups
+              </button>
+            )}
+            <button
+              type="button"
+              className="kigly-btn kigly-btn-secondary"
+              disabled={testing}
+              onClick={() => void handleSendTestPopup()}
+            >
+              {testing ? "Sending..." : "Send test pop-up"}
+            </button>
+          </div>
+        </div>
+      </div>
 
       {settings && (
         <div className="kigly-card">

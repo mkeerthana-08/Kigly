@@ -457,3 +457,14 @@ Username + Password Sign-In Update (2026-12-06):
   Account (signing in immediately after saving), and updated `DashboardShell.tsx`
   to display Username in Settings.
 - Added reload-persistence test in `apps/api/test/auth-and-account.test.ts`.
+
+Cross-Device Pop-Up Notifications & DND Enforcement (2026-12-06):
+- Added `SOCKET_EVENTS.notificationAlert`, `recordAndEmitNotification`, and
+  `POST /api/notifications/test` so incoming text messages, images, and test
+  alerts trigger pop-ups only when DND / Quiet Hours / Mute / Enabled rules pass.
+- Added Service Worker (`apps/web/public/sw.js`) + `apps/web/src/lib/notifications.ts`
+  for Desktop & Android browser pop-ups and Web Audio chime, plus floating
+  `.kigly-toast` in-app popups and WebSocket auto-reconnect in `DashboardShell.tsx`,
+  and **"Enable pop-ups"** / **"Send test pop-up"** controls in `NotificationsPanel.tsx`.
+- Added automated WebSocket + DND integration test in
+  `apps/api/test/notifications-and-privacy.test.ts`.

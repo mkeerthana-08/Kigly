@@ -75,6 +75,7 @@ export const SOCKET_EVENTS = {
   deviceRevoked: "device:revoked",
   contactRequested: "contact:requested",
   notificationsUpdated: "settings:notifications_updated",
+  notificationAlert: "notification:alert",
 } as const;
 
 export const BRAND_THEME = {

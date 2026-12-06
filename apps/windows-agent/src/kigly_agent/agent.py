@@ -186,6 +186,14 @@ class KiglyBackgroundAgent:
                 if event_name == "message:new" and isinstance(data.get("message"), dict):
                     fresh = self.cred_store.load() or creds
                     creds = self.process_incoming_message(fresh, data["message"])
+                elif event_name == "notification:alert" and data.get("isTest"):
+                    notif = data.get("notification")
+                    if isinstance(notif, dict) and not notif.get("suppressedByPolicy") and self.policy().should_notify(paused=self.inbox.is_paused()):
+                        self.notifier.notify(
+                            str(notif.get("title") or "KIGLY"),
+                            str(notif.get("body") or "Test pop-up notification"),
+                            sound_enabled=bool(data.get("soundEnabled", self.config.sound_enabled)),
+                        )
                 elif event_name == "settings:notifications_updated":
                     fresh = self.cred_store.load() or creds
                     creds = self.sync_notification_settings(fresh)

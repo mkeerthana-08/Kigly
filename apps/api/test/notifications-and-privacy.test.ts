@@ -269,3 +269,115 @@ test("account retention/read-receipt preferences, safe JSON export, and deletion
     await srv.close();
   }
 });
+
+test("real-time notification:alert fires across devices unless suppressed by DND/quiet hours", async () => {
+  const srv = await startTestServer(Date.UTC(2026, 11, 5, 14, 0, 0));
+  const wsUrl = srv.baseUrl.replace(/^http/, "ws") + "/ws";
+
+  try {
+    const owner = await createUser(srv.baseUrl, "alice_popup@example.com", "Alice");
+    const peer = await createUser(srv.baseUrl, "bob_popup@example.com", "Bob");
+
+    const inv = await reqJson(srv.baseUrl, "POST", "/api/contacts/invite", {}, owner.token);
+    const redeemed = await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/contacts/redeem",
+      { inviteCode: inv.json.inviteCode },
+      peer.token,
+    );
+    await reqJson(
+      srv.baseUrl,
+      "POST",
+      `/api/contacts/${redeemed.json.contact.id}/accept`,
+      {},
+      owner.token,
+    );
+    const conv = await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/conversations",
+      { recipientUserId: peer.id },
+      owner.token,
+    );
+
+    const events: Array<{ event: string; data: Record<string, any> }> = [];
+    const ws = new WebSocket(wsUrl);
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener("open", () => {
+        ws.send(JSON.stringify({ event: "auth", token: owner.token }));
+        resolve();
+      });
+      ws.addEventListener("error", () => reject(new Error("WS failed")));
+    });
+    ws.addEventListener("message", (ev) => {
+      events.push(JSON.parse(String(ev.data)) as { event: string; data: Record<string, any> });
+    });
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Incoming message while notifications enabled -> emits notification:alert
+    await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/messages",
+      {
+        conversationId: conv.json.conversation.id,
+        clientMessageId: "popup-msg-1",
+        textContent: "Hey, did you get this?",
+      },
+      peer.token,
+    );
+    await new Promise((r) => setTimeout(r, 120));
+
+    const alertEv = events.find((e) => e.event === "notification:alert");
+    assert.ok(alertEv, "expected notification:alert event on recipient socket");
+    assert.equal(alertEv.data.notification.title, "Bob");
+    assert.equal(alertEv.data.notification.body, "Hey, did you get this?");
+    assert.equal(alertEv.data.notification.suppressedByPolicy, false);
+    assert.equal(alertEv.data.soundEnabled, true);
+
+    // Enable DND (Quiet Hours 13:00-15:00 UTC when fake time is 14:00 UTC)
+    await reqJson(
+      srv.baseUrl,
+      "PATCH",
+      "/api/settings/notifications",
+      {
+        quietHours: { enabled: true, startLocalTime: "13:00", endLocalTime: "15:00", timezone: "UTC" },
+      },
+      owner.token,
+    );
+
+    const countBeforeDnd = events.filter((e) => e.event === "notification:alert").length;
+    const testDuringDnd = await reqJson(srv.baseUrl, "POST", "/api/notifications/test", {}, owner.token);
+    assert.equal(testDuringDnd.status, 200);
+    assert.equal(testDuringDnd.json.sent, false);
+    assert.equal(testDuringDnd.json.suppressedByPolicy, true);
+
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(
+      events.filter((e) => e.event === "notification:alert").length,
+      countBeforeDnd,
+      "DND must suppress notification:alert broadcast",
+    );
+
+    // Disable DND -> test popup broadcasts cleanly
+    await reqJson(
+      srv.baseUrl,
+      "PATCH",
+      "/api/settings/notifications",
+      { quietHours: { enabled: false } },
+      owner.token,
+    );
+    const testLive = await reqJson(srv.baseUrl, "POST", "/api/notifications/test", {}, owner.token);
+    assert.equal(testLive.status, 200);
+    assert.equal(testLive.json.sent, true);
+
+    await new Promise((r) => setTimeout(r, 120));
+    const testEv = events.find((e) => e.event === "notification:alert" && e.data.isTest === true);
+    assert.ok(testEv, "expected test notification:alert broadcast");
+
+    ws.close();
+  } finally {
+    await srv.close();
+  }
+});
