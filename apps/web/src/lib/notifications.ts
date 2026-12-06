@@ -68,6 +68,25 @@ export async function showDevicePopupNotification(options: {
   }
 }
 
+export function unlockNotificationAudio(): void {
+  if (typeof window === "undefined") return;
+  const AudioCtx =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return;
+  try {
+    const ctx = new AudioCtx();
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => undefined);
+    }
+    setTimeout(() => {
+      void ctx.close().catch(() => undefined);
+    }, 100);
+  } catch {
+    // ignore audio unlock errors
+  }
+}
+
 export function playNotificationChime(): void {
   if (typeof window === "undefined") return;
   const AudioCtx =
@@ -77,6 +96,9 @@ export function playNotificationChime(): void {
 
   try {
     const ctx = new AudioCtx();
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => undefined);
+    }
     const now = ctx.currentTime;
     const notes = [523.25, 659.25];
     notes.forEach((freq, idx) => {

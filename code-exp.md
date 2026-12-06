@@ -302,3 +302,17 @@ Created per `code-like-pro` Section 7a during the full codebase audit and Phase 
   WS connect -> 20s ping/pong keepalive prevents Render proxy drop -> on 4001 expiry, `refreshSession()` re-auths WS -> `visibilitychange` + 3.5s active-tab sync guarantees zero missed messages between Phone and Laptop.
 → Logic & syntax explained:
   • Reverse proxies like Render drop idle WebSockets after ~30–55s; periodic pings plus visible-tab polling guarantee messages sent from a phone always show on the laptop.
+
+
+### `apps/web/src/lib/notifications.ts`, `apps/web/src/pages/DashboardShell.tsx` & `apps/web/src/pages/NotificationsPanel.tsx`  [modified — 2026-12-06]
+→ Purpose: Guarantee pop-up notifications & chime alerts never get lost when a mobile browser sleeps or Render drops WebSockets, and keep the OS pop-up permission banner accessible on every tab.
+→ What I did:
+  - Added `unlockNotificationAudio()` and `ctx.resume()` in `notifications.ts` so sound chimes play reliably after user interaction.
+  - Added HTTP notification catch-up syncing (`syncCatchupNotifications` with `seenAlertIdsRef` deduplication) on initial auth, WebSocket reconnect, focus/visibility change, and 4.5s active polling in `DashboardShell.tsx`, and moved the `Enable pop-ups` banner above tabs so it appears everywhere when permission is `"default"`.
+  - Synced `onPermissionChange` and audio unlock in `NotificationsPanel.tsx`.
+→ Packages/imports used: Web Audio API, Notification API, React hooks.
+→ Connected to / integrated with: `DashboardShell.tsx` <-> `/api/notifications/history` & `/api/settings/notifications` + `/ws`.
+→ Flow:
+  WS alert OR HTTP catch-up sees unread non-suppressed alert -> `seenAlertIdsRef` deduplicates -> `wasRecentlySentByTab` skips sender echo -> toast + OS/SW popup + sound chime fire once per alert on every receiving device.
+→ Logic & syntax explained:
+  • Initializing `seenAlertIdsRef` on login prevents old historical notifications from replaying, while `4.5s` / on-resume polling catches any alert missed while a phone browser suspended its WebSocket.

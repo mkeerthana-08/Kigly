@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   APP_NAME,
   RETENTION_POLICIES,
@@ -14,6 +14,7 @@ import {
   playNotificationChime,
   requestBrowserNotificationPermission,
   showDevicePopupNotification,
+  unlockNotificationAudio,
   type BrowserNotificationState,
 } from "../lib/notifications.ts";
 import { ChatsPanel } from "./ChatsPanel.tsx";
@@ -56,6 +57,9 @@ export function DashboardShell({
     getBrowserNotificationPermission,
   );
   const [dismissedPrompt, setDismissedPrompt] = useState(false);
+  const seenAlertIdsRef = useRef<Set<string>>(new Set());
+  const historyPrimedRef = useRef(false);
+  const soundEnabledRef = useRef(true);
   const [activity, setActivity] = useState<AuditActivityItem[]>([]);
   const [currentPw, setCurrentPw] = useState("");
   const [newPw, setNewPw] = useState("");
@@ -72,8 +76,78 @@ export function DashboardShell({
     let disposed = false;
     let activeWs: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
     let backoffMs = 1500;
     const toastTimers = new Set<ReturnType<typeof setTimeout>>();
+
+    const triggerAlert = (
+      notif: NotificationHistoryItem,
+      soundEnabled: boolean,
+      isTest: boolean,
+      clientMessageId?: string | null,
+    ) => {
+      if (notif.suppressedByPolicy) return;
+      if (seenAlertIdsRef.current.has(notif.id)) return;
+      seenAlertIdsRef.current.add(notif.id);
+      if (seenAlertIdsRef.current.size > 300) {
+        const oldest = seenAlertIdsRef.current.values().next().value;
+        if (oldest) seenAlertIdsRef.current.delete(oldest);
+      }
+      if (!isTest && api.wasRecentlySentByTab(notif.messageId, clientMessageId)) {
+        return;
+      }
+
+      const toastId = notif.id;
+      setToasts((prev) => [
+        { id: toastId, title: notif.title, body: notif.body },
+        ...prev.filter((x) => x.id !== toastId).slice(0, 3),
+      ]);
+      const timer = setTimeout(() => {
+        toastTimers.delete(timer);
+        setToasts((prev) => prev.filter((x) => x.id !== toastId));
+      }, 6500);
+      toastTimers.add(timer);
+
+      void showDevicePopupNotification({
+        title: notif.title,
+        body: notif.body,
+        tag: notif.messageId ?? notif.id,
+        onFocusApp: () => setTab(isTest ? "notifications" : "chats"),
+      });
+      if (soundEnabled) {
+        playNotificationChime();
+      }
+    };
+
+    const syncCatchupNotifications = async () => {
+      if (disposed) return;
+      try {
+        const [histRes, prefRes] = await Promise.all([
+          api.listNotificationHistory(),
+          api.getNotificationSettings(),
+        ]);
+        if (disposed) return;
+        soundEnabledRef.current = prefRes.settings.soundEnabled;
+
+        if (!historyPrimedRef.current) {
+          for (const item of histRes.notifications) {
+            seenAlertIdsRef.current.add(item.id);
+          }
+          historyPrimedRef.current = true;
+          return;
+        }
+
+        // Fire pop-up catch-up for any unread notification that arrived while WS was reconnecting/asleep
+        const unseen = histRes.notifications
+          .filter((item) => !item.readAt && !seenAlertIdsRef.current.has(item.id))
+          .reverse();
+        for (const item of unseen) {
+          triggerAlert(item, soundEnabledRef.current, item.conversationId === "test");
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    };
 
     const connect = () => {
       if (disposed) return;
@@ -82,6 +156,17 @@ export function DashboardShell({
           backoffMs = 1500;
           if (ev.event === "pong") return;
           setRealtimeTick((t) => t + 1);
+          if (ev.event === "auth:ok") {
+            void syncCatchupNotifications();
+            return;
+          }
+          if (ev.event === SOCKET_EVENTS.notificationsUpdated) {
+            const updated = (ev.data as { settings?: { soundEnabled?: boolean } }).settings;
+            if (typeof updated?.soundEnabled === "boolean") {
+              soundEnabledRef.current = updated.soundEnabled;
+            }
+            return;
+          }
           if (ev.event === SOCKET_EVENTS.notificationAlert) {
             const payload = ev.data as {
               notification?: NotificationHistoryItem;
@@ -90,34 +175,13 @@ export function DashboardShell({
               isTest?: boolean;
             };
             const notif = payload.notification;
-            if (!notif || notif.suppressedByPolicy) return;
-            if (
-              !payload.isTest &&
-              api.wasRecentlySentByTab(notif.messageId, payload.clientMessageId)
-            ) {
-              return;
-            }
-
-            const toastId = notif.id;
-            setToasts((prev) => [
-              { id: toastId, title: notif.title, body: notif.body },
-              ...prev.filter((x) => x.id !== toastId).slice(0, 3),
-            ]);
-            const timer = setTimeout(() => {
-              toastTimers.delete(timer);
-              setToasts((prev) => prev.filter((x) => x.id !== toastId));
-            }, 6500);
-            toastTimers.add(timer);
-
-            void showDevicePopupNotification({
-              title: notif.title,
-              body: notif.body,
-              tag: notif.messageId ?? notif.id,
-              onFocusApp: () => setTab(payload.isTest ? "notifications" : "chats"),
-            });
-            if (payload.soundEnabled) {
-              playNotificationChime();
-            }
+            if (!notif) return;
+            triggerAlert(
+              notif,
+              payload.soundEnabled ?? soundEnabledRef.current,
+              Boolean(payload.isTest),
+              payload.clientMessageId,
+            );
           }
         },
         (code) => {
@@ -152,23 +216,33 @@ export function DashboardShell({
     const handleResumeSync = () => {
       if (document.visibilityState === "visible") {
         setRealtimeTick((t) => t + 1);
+        void syncCatchupNotifications();
       }
     };
     window.addEventListener("focus", handleResumeSync);
     document.addEventListener("visibilitychange", handleResumeSync);
 
+    void syncCatchupNotifications();
     connect();
+    pollTimer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void syncCatchupNotifications();
+      }
+    }, 4500);
+
     return () => {
       disposed = true;
       window.removeEventListener("focus", handleResumeSync);
       document.removeEventListener("visibilitychange", handleResumeSync);
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (pollTimer) clearInterval(pollTimer);
       for (const t of toastTimers) clearTimeout(t);
       activeWs?.close();
     };
   }, [api, onSignedOut]);
 
   async function handleEnableDevicePopups(): Promise<void> {
+    unlockNotificationAudio();
     const perm = await requestBrowserNotificationPermission();
     setNotifPermission(perm);
   }
@@ -322,6 +396,33 @@ export function DashboardShell({
           </div>
         )}
 
+        {notifPermission === "default" && !dismissedPrompt && (
+          <div className="kigly-card" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <strong>Device pop-up notifications</strong>
+              <div style={{ fontSize: "0.9rem", color: "var(--text-muted)" }}>
+                Allow pop-ups on this device so alerts show even when KIGLY is minimized.
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button
+                type="button"
+                className="kigly-btn"
+                onClick={() => void handleEnableDevicePopups()}
+              >
+                Enable pop-ups
+              </button>
+              <button
+                type="button"
+                className="kigly-btn kigly-btn-secondary"
+                onClick={() => setDismissedPrompt(true)}
+              >
+                Later
+              </button>
+            </div>
+          </div>
+        )}
+
         {tab === "home" && (
           <>
             <div className="kigly-card">
@@ -335,33 +436,6 @@ export function DashboardShell({
                 <span className="kigly-pill">Backend: {apiReady}</span>
               </div>
             </div>
-
-            {notifPermission === "default" && !dismissedPrompt && (
-              <div className="kigly-card" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-                <div>
-                  <strong>Device pop-up notifications</strong>
-                  <div style={{ fontSize: "0.9rem", color: "var(--text-muted)" }}>
-                    Allow pop-ups on this device so alerts show even when KIGLY is minimized.
-                  </div>
-                </div>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button
-                    type="button"
-                    className="kigly-btn"
-                    onClick={() => void handleEnableDevicePopups()}
-                  >
-                    Enable pop-ups
-                  </button>
-                  <button
-                    type="button"
-                    className="kigly-btn kigly-btn-secondary"
-                    onClick={() => setDismissedPrompt(true)}
-                  >
-                    Later
-                  </button>
-                </div>
-              </div>
-            )}
 
             <div className="kigly-card">
               <h2>Quick Actions</h2>
@@ -378,7 +452,11 @@ export function DashboardShell({
         )}
 
         {tab === "notifications" && (
-          <NotificationsPanel api={api} realtimeTick={realtimeTick} />
+          <NotificationsPanel
+            api={api}
+            realtimeTick={realtimeTick}
+            onPermissionChange={setNotifPermission}
+          />
         )}
 
         {tab === "share" && <SharePanel api={api} onShared={() => setTab("chats")} />}

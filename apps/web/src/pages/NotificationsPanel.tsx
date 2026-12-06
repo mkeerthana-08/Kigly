@@ -8,17 +8,20 @@ import { ApiClientError, type KiglyApiClient } from "../lib/api.ts";
 import {
   getBrowserNotificationPermission,
   requestBrowserNotificationPermission,
+  unlockNotificationAudio,
   type BrowserNotificationState,
 } from "../lib/notifications.ts";
 
 export interface NotificationsPanelProps {
   api: KiglyApiClient;
   realtimeTick: number;
+  onPermissionChange?: (perm: BrowserNotificationState) => void;
 }
 
 export function NotificationsPanel({
   api,
   realtimeTick,
+  onPermissionChange,
 }: NotificationsPanelProps): React.ReactElement {
   const [settings, setSettings] = useState<NotificationPreferenceRecord | null>(null);
   const [history, setHistory] = useState<NotificationHistoryItem[]>([]);
@@ -74,8 +77,10 @@ export function NotificationsPanel({
   }
 
   async function handleEnablePopups(): Promise<void> {
+    unlockNotificationAudio();
     const nextPerm = await requestBrowserNotificationPermission();
     setPermission(nextPerm);
+    onPermissionChange?.(nextPerm);
     if (nextPerm === "granted") {
       setNotice("Device pop-ups enabled for this browser.");
     } else if (nextPerm === "denied") {
@@ -84,6 +89,7 @@ export function NotificationsPanel({
   }
 
   async function handleSendTestPopup(): Promise<void> {
+    unlockNotificationAudio();
     setError(null);
     setNotice(null);
     setTesting(true);
