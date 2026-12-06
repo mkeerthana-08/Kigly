@@ -288,3 +288,17 @@ Created per `code-like-pro` Section 7a during the full codebase audit and Phase 
   Send message -> `rememberSentClientId(clientMessageId)` immediately -> HTTP POST + WebSocket `notification:alert` -> sending tab skips own echo; receiver phone/other tab pops up toast + OS alert + chime.
 → Logic & syntax explained:
   • Tracking `clientMessageId` pre-flight avoids the race where a WebSocket broadcast reaches the browser before the HTTP response resolves.
+
+
+### `apps/web/src/lib/api.ts`, `apps/web/src/pages/DashboardShell.tsx`, `apps/web/src/pages/ChatsPanel.tsx` & `apps/api/test/pairing-and-devices.test.ts`  [modified — 2026-12-06]
+→ Purpose: Prevent Render/mobile WebSocket idle disconnects, refresh expired access tokens on WS 4001 instead of silently losing sync, add lightweight active-tab chat polling fallback, and surface the signed-in `@username` in the sidebar.
+→ What I did:
+  - Added a 20s `{ event: "ping" }` keepalive interval inside `openRealtimeSocket` (`api.ts`).
+  - Updated `DashboardShell.tsx` to silently call `api.refreshSession()` on WS `4001`, re-sync on browser `focus`/`visibilitychange`, ignore `pong` frames, and show `Signed in as @{username}` in the sidebar.
+  - Added a 3.5s visible-tab sync interval to `ChatsPanel.tsx` and an end-to-end paired-device-to-laptop `My Devices` test in `apps/api/test/pairing-and-devices.test.ts`.
+→ Packages/imports used: WebSocket API, React hooks, Node `node:test`.
+→ Connected to / integrated with: `RealtimeHub` <-> `KiglyApiClient` <-> `DashboardShell` / `ChatsPanel`.
+→ Flow:
+  WS connect -> 20s ping/pong keepalive prevents Render proxy drop -> on 4001 expiry, `refreshSession()` re-auths WS -> `visibilitychange` + 3.5s active-tab sync guarantees zero missed messages between Phone and Laptop.
+→ Logic & syntax explained:
+  • Reverse proxies like Render drop idle WebSockets after ~30–55s; periodic pings plus visible-tab polling guarantee messages sent from a phone always show on the laptop.

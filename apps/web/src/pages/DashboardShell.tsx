@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
   APP_NAME,
-  APP_TAGLINE,
   RETENTION_POLICIES,
   SOCKET_EVENTS,
   type NotificationHistoryItem,
@@ -81,6 +80,7 @@ export function DashboardShell({
       activeWs = api.openRealtimeSocket(
         (ev) => {
           backoffMs = 1500;
+          if (ev.event === "pong") return;
           setRealtimeTick((t) => t + 1);
           if (ev.event === SOCKET_EVENTS.notificationAlert) {
             const payload = ev.data as {
@@ -122,9 +122,23 @@ export function DashboardShell({
         },
         (code) => {
           if (disposed) return;
-          if (code === 4001 || code === 4002) {
+          if (code === 4002) {
             api.setSession(null);
             onSignedOut();
+            return;
+          }
+          if (code === 4001) {
+            void api
+              .refreshSession()
+              .then(() => {
+                if (!disposed) connect();
+              })
+              .catch(() => {
+                if (!disposed) {
+                  api.setSession(null);
+                  onSignedOut();
+                }
+              });
             return;
           }
           reconnectTimer = setTimeout(() => {
@@ -135,9 +149,19 @@ export function DashboardShell({
       );
     };
 
+    const handleResumeSync = () => {
+      if (document.visibilityState === "visible") {
+        setRealtimeTick((t) => t + 1);
+      }
+    };
+    window.addEventListener("focus", handleResumeSync);
+    document.addEventListener("visibilitychange", handleResumeSync);
+
     connect();
     return () => {
       disposed = true;
+      window.removeEventListener("focus", handleResumeSync);
+      document.removeEventListener("visibilitychange", handleResumeSync);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       for (const t of toastTimers) clearTimeout(t);
       activeWs?.close();
@@ -227,7 +251,9 @@ export function DashboardShell({
           <KiglyLogo size={36} />
           <div>
             <strong>{APP_NAME}</strong>
-            <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>{APP_TAGLINE}</div>
+            <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+              Signed in as <strong>@{profile.username ?? profile.displayName}</strong>
+            </div>
           </div>
         </div>
 

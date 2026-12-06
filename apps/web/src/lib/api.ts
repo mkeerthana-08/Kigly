@@ -385,8 +385,15 @@ export class KiglyApiClient {
     const ws = new WebSocket(wsUrl);
     const token = this.session.accessToken;
 
+    let pingTimer: ReturnType<typeof setInterval> | null = null;
+
     ws.addEventListener("open", () => {
       ws.send(JSON.stringify({ event: "auth", token }));
+      pingTimer = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ event: "ping" }));
+        }
+      }, 20_000);
     });
     ws.addEventListener("message", (ev) => {
       try {
@@ -397,6 +404,10 @@ export class KiglyApiClient {
       }
     });
     ws.addEventListener("close", (ev) => {
+      if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+      }
       onClose?.(ev.code, ev.reason);
     });
     return ws;

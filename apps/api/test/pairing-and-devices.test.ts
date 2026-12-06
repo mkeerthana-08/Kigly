@@ -324,3 +324,86 @@ test("pairing expiry, rejection, rate limiting, and IDOR isolation", async () =>
     await srv.close();
   }
 });
+
+test("paired device sending in My Devices delivers message:new and notification:alert to laptop web session", async () => {
+  const srv = await startTestServer();
+  try {
+    const laptop = await registerAndLogin(srv.baseUrl, "laptop_sync@example.com", "Laptop");
+    const laptopEvents: Array<{ event: string; data: Record<string, any> }> = [];
+    const laptopWs = new WebSocket(srv.wsUrl);
+    await new Promise<void>((resolve, reject) => {
+      laptopWs.addEventListener("open", () => {
+        laptopWs.send(JSON.stringify({ event: "auth", token: laptop.accessToken }));
+        resolve();
+      });
+      laptopWs.addEventListener("error", () => reject(new Error("WS failed")));
+    });
+    laptopWs.addEventListener("message", (ev) => {
+      laptopEvents.push(JSON.parse(String(ev.data)) as { event: string; data: Record<string, any> });
+    });
+
+    // Pair phone via Connect a device flow
+    const created = await reqJson(srv.baseUrl, "POST", "/api/pairing/create", {}, laptop.accessToken);
+    const redeemed = await reqJson(srv.baseUrl, "POST", "/api/pairing/redeem", {
+      code: created.json.pairingCode,
+      deviceName: "My Phone",
+      platform: "web",
+    });
+    await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/pairing/approve",
+      { pairingSessionId: redeemed.json.pairingSessionId },
+      laptop.accessToken,
+    );
+    const claimed = await reqJson(srv.baseUrl, "POST", "/api/pairing/claim", {
+      pairingSessionId: redeemed.json.pairingSessionId,
+      claimSecret: redeemed.json.claimSecret,
+    });
+    assert.equal(claimed.status, 200);
+    const phoneToken = claimed.json.accessToken as string;
+
+    // Phone opens My Devices conversation and sends a message to Laptop
+    const convRes = await reqJson(srv.baseUrl, "POST", "/api/conversations", {}, phoneToken);
+    assert.equal(convRes.status, 201);
+    const sendRes = await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/messages",
+      {
+        conversationId: convRes.json.conversation.id,
+        clientMessageId: "phone-to-laptop-1",
+        textContent: "Hello from phone!",
+      },
+      phoneToken,
+    );
+    assert.equal(sendRes.status, 201);
+
+    await new Promise((r) => setTimeout(r, 150));
+
+    // Verify Laptop web session (deviceId === null) received BOTH message:new and notification:alert
+    const msgEv = laptopEvents.find((e) => e.event === "message:new");
+    assert.ok(msgEv, "Laptop web session must receive message:new");
+    assert.equal(msgEv.data.message.textContent, "Hello from phone!");
+
+    const alertEv = laptopEvents.find((e) => e.event === "notification:alert");
+    assert.ok(alertEv, "Laptop web session must receive notification:alert");
+    assert.equal(alertEv.data.notification.body, "Hello from phone!");
+
+    // Laptop can also fetch the message via HTTP listMessages
+    const listRes = await reqJson(
+      srv.baseUrl,
+      "GET",
+      `/api/conversations/${convRes.json.conversation.id}/messages`,
+      undefined,
+      laptop.accessToken,
+    );
+    assert.equal(listRes.status, 200);
+    assert.equal(listRes.json.messages.length, 1);
+    assert.equal(listRes.json.messages[0].textContent, "Hello from phone!");
+
+    laptopWs.close();
+  } finally {
+    await srv.close();
+  }
+});

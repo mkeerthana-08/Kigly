@@ -63,6 +63,17 @@ export function ChatsPanel({
     void loadMessages();
   }, [loadMessages, realtimeTick]);
 
+  // Lightweight fallback sync every 3.5s while visible so Render/mobile proxy drops never stall chat updates.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        void loadOverview();
+        void loadMessages();
+      }
+    }, 3500);
+    return () => clearInterval(timer);
+  }, [loadOverview, loadMessages]);
+
   async function handleOpenSelfChat(): Promise<void> {
     setError(null);
     try {
