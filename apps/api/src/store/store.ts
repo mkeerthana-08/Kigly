@@ -19,6 +19,7 @@ import type {
 
 export interface StoredUser {
   id: string;
+  username?: string;
   displayName: string;
   email: string;
   passwordHash: string;
@@ -149,6 +150,7 @@ interface PersistedSnapshot {
 export function toPublicUser(u: StoredUser): UserProfile {
   return {
     id: u.id,
+    ...(u.username ? { username: u.username } : {}),
     displayName: u.displayName,
     email: u.email,
     emailVerified: u.emailVerified,
@@ -201,6 +203,7 @@ function idempotencyKey(conversationId: string, senderUserId: string, clientMess
 export class KiglyStore {
   private users = new Map<string, StoredUser>();
   private emailIndex = new Map<string, string>();
+  private usernameIndex = new Map<string, string>();
   private devices = new Map<string, StoredDevice>();
   private pairingSessions = new Map<string, StoredPairingSession>();
   private pairingCodeHashIndex = new Map<string, string>();
@@ -248,7 +251,10 @@ export class KiglyStore {
       }
       for (const u of parsed.users ?? []) {
         this.users.set(u.id, u);
-        if (u.accountStatus === "active") this.emailIndex.set(u.email, u.id);
+        if (u.accountStatus === "active") {
+          if (u.email) this.emailIndex.set(u.email.toLowerCase(), u.id);
+          if (u.username) this.usernameIndex.set(u.username.toLowerCase(), u.id);
+        }
       }
       for (const d of parsed.devices ?? []) this.devices.set(d.id, d);
       for (const p of parsed.pairingSessions ?? []) {
@@ -327,10 +333,23 @@ export class KiglyStore {
 
   // --- Users ---
   findUserByEmail(email: string): StoredUser | null {
+    if (!email) return null;
     const id = this.emailIndex.get(email.toLowerCase());
     if (!id) return null;
     const user = this.users.get(id);
     return user && user.accountStatus === "active" ? user : null;
+  }
+
+  findUserByUsername(username: string): StoredUser | null {
+    if (!username) return null;
+    const id = this.usernameIndex.get(username.trim().toLowerCase());
+    if (!id) return null;
+    const user = this.users.get(id);
+    return user && user.accountStatus === "active" ? user : null;
+  }
+
+  findUserByIdentifier(identifier: string): StoredUser | null {
+    return this.findUserByUsername(identifier) ?? this.findUserByEmail(identifier);
   }
 
   findUserById(userId: string): StoredUser | null {
@@ -339,12 +358,17 @@ export class KiglyStore {
   }
 
   async createUser(user: StoredUser): Promise<StoredUser> {
-    const key = user.email.toLowerCase();
-    if (this.emailIndex.has(key)) {
+    const emailKey = user.email.trim().toLowerCase();
+    const usernameKey = user.username?.trim().toLowerCase() ?? "";
+    if (emailKey && this.emailIndex.has(emailKey)) {
       throw new Error("DUPLICATE_EMAIL");
     }
+    if (usernameKey && this.usernameIndex.has(usernameKey)) {
+      throw new Error("DUPLICATE_USERNAME");
+    }
     this.users.set(user.id, user);
-    this.emailIndex.set(key, user.id);
+    if (emailKey) this.emailIndex.set(emailKey, user.id);
+    if (usernameKey) this.usernameIndex.set(usernameKey, user.id);
     await this.flush();
     return user;
   }
@@ -357,7 +381,8 @@ export class KiglyStore {
   async deleteUserAndData(userId: string): Promise<void> {
     const existing = this.users.get(userId);
     if (existing) {
-      this.emailIndex.delete(existing.email.toLowerCase());
+      if (existing.email) this.emailIndex.delete(existing.email.toLowerCase());
+      if (existing.username) this.usernameIndex.delete(existing.username.toLowerCase());
       this.users.delete(userId);
     }
     for (const [id, d] of this.devices) if (d.userId === userId) this.devices.delete(id);

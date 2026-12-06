@@ -229,10 +229,20 @@ export function DashboardShell({
             <div className="kigly-card">
               <h2>Account</h2>
               <p>
+                {profile.username && (
+                  <>
+                    <strong>Username:</strong> {profile.username}
+                    <br />
+                  </>
+                )}
                 <strong>Display name:</strong> {profile.displayName}
                 <br />
-                <strong>Email:</strong> {profile.email} (Verified)
-                <br />
+                {profile.email && (
+                  <>
+                    <strong>Email:</strong> {profile.email} (Verified)
+                    <br />
+                  </>
+                )}
                 <strong>Retention policy:</strong> {profile.retentionPolicy}
               </p>
               <button

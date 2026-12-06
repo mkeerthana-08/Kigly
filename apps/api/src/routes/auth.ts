@@ -1,6 +1,7 @@
 import {
   validateEmail,
   validatePassword,
+  validateUsername,
 } from "../../../../packages/shared/src/index.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ApiConfig } from "../config.ts";
@@ -70,28 +71,54 @@ export async function handleRegister(
   enforceRateLimit(deps.limiter, res, `register:${ip}`, 10, 60_000, nowMs);
 
   const body = await readJsonBody(req);
-  const emailRes = validateEmail(body.email);
-  if (!emailRes.ok) throw new HttpError(400, emailRes.code, emailRes.message);
-
   const pwRes = validatePassword(body.password);
   if (!pwRes.ok) throw new HttpError(400, pwRes.code, pwRes.message);
 
-  const displayName = validateDisplayName(body.displayName);
+  const hasUsername = typeof body.username === "string" && body.username.trim().length > 0;
+  let username: string | undefined;
+  let email = "";
 
-  if (deps.store.findUserByEmail(emailRes.value)) {
-    throw new HttpError(409, "EMAIL_IN_USE", "An account with that email already exists.");
+  if (hasUsername) {
+    const usernameRes = validateUsername(body.username);
+    if (!usernameRes.ok) throw new HttpError(400, usernameRes.code, usernameRes.message);
+    username = usernameRes.value;
+    if (deps.store.findUserByUsername(username)) {
+      throw new HttpError(409, "USERNAME_IN_USE", "That username is already taken.");
+    }
+    if (typeof body.email === "string" && body.email.trim().length > 0) {
+      const emailRes = validateEmail(body.email);
+      if (!emailRes.ok) throw new HttpError(400, emailRes.code, emailRes.message);
+      if (deps.store.findUserByEmail(emailRes.value)) {
+        throw new HttpError(409, "EMAIL_IN_USE", "An account with that email already exists.");
+      }
+      email = emailRes.value;
+    }
+  } else {
+    const emailRes = validateEmail(body.email);
+    if (!emailRes.ok) throw new HttpError(400, emailRes.code, emailRes.message);
+    email = emailRes.value;
+    if (deps.store.findUserByEmail(email)) {
+      throw new HttpError(409, "EMAIL_IN_USE", "An account with that email already exists.");
+    }
   }
+
+  const displayName =
+    hasUsername && (typeof body.displayName !== "string" || body.displayName.trim().length === 0)
+      ? String(body.username).trim()
+      : validateDisplayName(body.displayName);
 
   const nowIso = new Date(nowMs).toISOString();
   const userId = generateId();
   const passwordHash = await hashPassword(pwRes.value);
+  const requireEmailVerification = !hasUsername;
 
   await deps.store.createUser({
     id: userId,
+    ...(username ? { username } : {}),
     displayName,
-    email: emailRes.value,
+    email,
     passwordHash,
-    emailVerified: false,
+    emailVerified: !requireEmailVerification,
     retentionPolicy: "90d",
     readReceiptsEnabled: true,
     accountStatus: "active",
@@ -100,16 +127,19 @@ export async function handleRegister(
     updatedAt: nowIso,
   });
 
-  const rawVerifyToken = generateOpaqueToken(24);
-  await deps.store.saveActionToken({
-    id: generateId(),
-    userId,
-    kind: "verify_email",
-    tokenHash: sha256Hex(rawVerifyToken),
-    expiresAt: new Date(nowMs + 24 * 60 * 60 * 1000).toISOString(),
-    usedAt: null,
-    createdAt: nowIso,
-  });
+  let rawVerifyToken: string | undefined;
+  if (requireEmailVerification) {
+    rawVerifyToken = generateOpaqueToken(24);
+    await deps.store.saveActionToken({
+      id: generateId(),
+      userId,
+      kind: "verify_email",
+      tokenHash: sha256Hex(rawVerifyToken),
+      expiresAt: new Date(nowMs + 24 * 60 * 60 * 1000).toISOString(),
+      usedAt: null,
+      createdAt: nowIso,
+    });
+  }
 
   await deps.store.appendAuditLog({
     id: generateId(),
@@ -126,9 +156,9 @@ export async function handleRegister(
 
   const responseBody: Record<string, unknown> = {
     user: toPublicUser(deps.store.findUserById(userId)!),
-    verificationRequired: true,
+    verificationRequired: requireEmailVerification,
   };
-  if (deps.config.nodeEnv !== "production") {
+  if (requireEmailVerification && deps.config.nodeEnv !== "production" && rawVerifyToken) {
     responseBody.devVerificationToken = rawVerifyToken;
   }
   sendJson(res, 201, responseBody);
@@ -192,14 +222,21 @@ export async function handleLogin(
   enforceRateLimit(deps.limiter, res, `login:ip:${ip}`, 10, 60_000, nowMs);
 
   const body = await readJsonBody(req);
-  const emailRes = validateEmail(body.email);
-  if (!emailRes.ok || typeof body.password !== "string") {
-    throw new HttpError(401, "INVALID_CREDENTIALS", "Invalid email or password.");
+  const rawIdentifier =
+    typeof body.username === "string" && body.username.trim().length > 0
+      ? body.username
+      : typeof body.identifier === "string" && body.identifier.trim().length > 0
+        ? body.identifier
+        : body.email;
+
+  const normalizedId = typeof rawIdentifier === "string" ? rawIdentifier.trim().toLowerCase() : "";
+  if (!normalizedId || typeof body.password !== "string") {
+    throw new HttpError(401, "INVALID_CREDENTIALS", "Invalid username or password.");
   }
 
-  enforceRateLimit(deps.limiter, res, `login:email:${emailRes.value}`, 6, 60_000, nowMs);
+  enforceRateLimit(deps.limiter, res, `login:id:${normalizedId}`, 6, 60_000, nowMs);
 
-  const user = deps.store.findUserByEmail(emailRes.value);
+  const user = deps.store.findUserByIdentifier(normalizedId);
   const passwordValid = user ? await verifyPassword(body.password, user.passwordHash) : false;
 
   const nowIso = new Date(nowMs).toISOString();
@@ -216,7 +253,7 @@ export async function handleLogin(
         createdAt: nowIso,
       });
     }
-    throw new HttpError(401, "INVALID_CREDENTIALS", "Invalid email or password.");
+    throw new HttpError(401, "INVALID_CREDENTIALS", "Invalid username or password.");
   }
 
   if (!user.emailVerified) {

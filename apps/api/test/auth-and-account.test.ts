@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import { createLogger } from "../src/lib/logger.ts";
@@ -232,5 +235,62 @@ test("logout-all, password reset, and account deletion invalidate sessions", asy
     assert.equal(afterDelete.status, 401);
   } finally {
     await srv.close();
+  }
+});
+
+test("username + password signup persists without email verification and logs in directly", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kigly-user-auth-"));
+  const dbPath = join(dir, "db.json");
+  const config = loadConfig({ NODE_ENV: "production", JWT_ACCESS_SECRET: "prod-secret-min-32-chars-for-testing-ok" });
+
+  const store1 = new KiglyStore(dbPath);
+  await store1.init();
+  const server1 = createApp({ config, store: store1, logger: createLogger("error", true) });
+  await new Promise<void>((resolve) => server1.listen(0, "127.0.0.1", resolve));
+  const url1 = `http://127.0.0.1:${(server1.address() as AddressInfo).port}`;
+
+  try {
+    const reg = await apiPost(url1, "/api/auth/register", {
+      username: "Pixie_08",
+      password: "warm-lavender-password",
+    });
+    assert.equal(reg.status, 201);
+    assert.equal(reg.json.verificationRequired, false);
+    assert.equal(reg.json.user.username, "pixie_08");
+    assert.equal(reg.json.user.emailVerified, true);
+
+    const dup = await apiPost(url1, "/api/auth/register", {
+      username: "pixie_08",
+      password: "another-long-password",
+    });
+    assert.equal(dup.status, 409);
+  } finally {
+    await new Promise<void>((resolve) => server1.close(() => resolve()));
+  }
+
+  // Reload from db.json to confirm username + password hash survive restart
+  const store2 = new KiglyStore(dbPath);
+  await store2.init();
+  const server2 = createApp({ config, store: store2, logger: createLogger("error", true) });
+  await new Promise<void>((resolve) => server2.listen(0, "127.0.0.1", resolve));
+  const url2 = `http://127.0.0.1:${(server2.address() as AddressInfo).port}`;
+
+  try {
+    const badPw = await apiPost(url2, "/api/auth/login", {
+      username: "pixie_08",
+      password: "wrong-password-123",
+    });
+    assert.equal(badPw.status, 401);
+
+    const okLogin = await apiPost(url2, "/api/auth/login", {
+      username: "Pixie_08",
+      password: "warm-lavender-password",
+    });
+    assert.equal(okLogin.status, 200);
+    assert.ok(okLogin.json.accessToken);
+    assert.equal(okLogin.json.user.username, "pixie_08");
+  } finally {
+    await new Promise<void>((resolve) => server2.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
   }
 });

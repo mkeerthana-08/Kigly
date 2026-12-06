@@ -159,8 +159,9 @@ export class KiglyApiClient {
   }
 
   register(input: {
-    displayName: string;
-    email: string;
+    username?: string;
+    displayName?: string;
+    email?: string;
     password: string;
   }): Promise<{
     user: UserProfile;
@@ -182,7 +183,7 @@ export class KiglyApiClient {
     );
   }
 
-  async login(input: { email: string; password: string }): Promise<AuthSession> {
+  async login(input: { username?: string; email?: string; password: string }): Promise<AuthSession> {
     const session = await this.rawRequest<AuthSession>(
       "/api/auth/login",
       { method: "POST", body: JSON.stringify(input) },

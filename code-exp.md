@@ -222,3 +222,18 @@ Created per `code-like-pro` Section 7a during the full codebase audit and Phase 
 → Connected to / integrated with: Render Web Service builds and `scripts/start.mjs`.
 → Flow: Render reads `.node-version` + `NODE_VERSION=24.15.0` -> installs Vite/TS with `--include=dev` -> `npm run build` -> `npm start` runs Node 24 native TS server.
 → Logic & syntax explained: Setting `NODE_ENV=production` at the service level causes `npm install` to skip `devDependencies` unless `--include=dev` is passed.
+
+
+### `packages/shared/src/validation.ts`, `packages/shared/src/types.ts`, `apps/api/src/store/store.ts`, `apps/api/src/routes/auth.ts`, `apps/web/src/lib/api.ts`, `apps/web/src/pages/AuthScreen.tsx`, `apps/web/src/pages/DashboardShell.tsx` & `apps/api/test/auth-and-account.test.ts`  [modified — 2026-12-06]
+→ Purpose: Replace the email/Gmail verification gate in the sign-in flow with direct username + password registration and persistence so users can sign up and log in immediately in production without SMTP.
+→ What I did:
+  - Added `validateUsername` and optional `UserProfile.username` in `packages/shared`.
+  - Added `usernameIndex`, `findUserByUsername`, and `findUserByIdentifier` to `apps/api/src/store/store.ts` with atomic `db.json` persistence and deletion cleanup.
+  - Updated `handleRegister` and `handleLogin` in `apps/api/src/routes/auth.ts` to support `{ username, password }` registration with `emailVerified: true` (`verificationRequired: false`) and identifier-based login (username or legacy email), while preserving email verification routes/behavior for legacy email callers.
+  - Simplified `AuthScreen.tsx` to Username + Password Sign In and Create Account (auto-signing in right after saving the account), updated `DashboardShell.tsx` to show `Username` cleanly in Settings, and added a persistence regression test in `apps/api/test/auth-and-account.test.ts`.
+→ Packages/imports used: `@kigly/shared`, Node `node:test`, `node:assert/strict`, React.
+→ Connected to / integrated with: `AuthScreen.tsx` -> `KiglyApiClient` (`api.ts`) -> `auth.ts` -> `KiglyStore` (`db.json`).
+→ Flow:
+  Create account (username + password) -> API hashes with scrypt & saves to `db.json` (`emailVerified: true`) -> auto-login issues JWT + refresh token -> future Sign In matches `usernameIndex` + `verifyPassword`.
+→ Logic & syntax explained:
+  • Indexing `username` in lowercase (`usernameIndex`) guarantees case-insensitive uniqueness and login while preserving the user's preferred casing in `displayName`.

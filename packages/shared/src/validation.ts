@@ -11,7 +11,23 @@ export type ValidationResult<T> =
   | { ok: false; code: string; message: string };
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const USERNAME_REGEX = /^[a-z0-9](?:[a-z0-9._-]{1,30}[a-z0-9])?$/;
 const PAIRING_CODE_REGEX = /^\d{6}$/;
+
+export function validateUsername(raw: unknown): ValidationResult<string> {
+  if (typeof raw !== "string") {
+    return { ok: false, code: "INVALID_USERNAME", message: "Username must be a string." };
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized.length < 3 || normalized.length > 32 || !USERNAME_REGEX.test(normalized)) {
+    return {
+      ok: false,
+      code: "INVALID_USERNAME",
+      message: "Username must be 3–32 characters using letters, numbers, '.', '_', or '-'.",
+    };
+  }
+  return { ok: true, value: normalized };
+}
 
 export function validateEmail(raw: unknown): ValidationResult<string> {
   if (typeof raw !== "string") {

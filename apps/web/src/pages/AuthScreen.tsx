@@ -3,7 +3,7 @@ import { APP_NAME, APP_TAGLINE } from "../../../../packages/shared/src/index.ts"
 import { KiglyLogo } from "../components/KiglyLogo.tsx";
 import { ApiClientError, type AuthSession, type KiglyApiClient } from "../lib/api.ts";
 
-type AuthMode = "login" | "register" | "verify" | "forgot" | "reset" | "pair";
+type AuthMode = "login" | "register" | "pair";
 
 export interface AuthScreenProps {
   api: KiglyApiClient;
@@ -17,8 +17,7 @@ export function AuthScreen({
   onBackHome,
 }: AuthScreenProps): React.ReactElement {
   const [mode, setMode] = useState<AuthMode>("login");
-  const [displayName, setDisplayName] = useState("");
-  const [email, setEmail] = useState("");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [token, setToken] = useState("");
   const [deviceName, setDeviceName] = useState("My Browser");
@@ -33,35 +32,22 @@ export function AuthScreen({
     setBusy(true);
     try {
       if (mode === "register") {
-        const res = await api.register({ displayName, email, password });
-        if (res.devVerificationToken) {
-          setToken(res.devVerificationToken);
-        }
-        setNotice(
-          res.devVerificationToken
-            ? "Account created! Dev verification token pre-filled below—click Verify Email."
-            : "Account created! Enter the verification token sent to your email.",
-        );
-        setMode("verify");
-      } else if (mode === "verify") {
-        await api.verifyEmail(token);
-        setNotice("Email verified! You can sign in now.");
-        setMode("login");
-      } else if (mode === "login") {
-        const session = await api.login({ email, password });
+        await api.register({
+          username: username.trim(),
+          displayName: username.trim(),
+          password,
+        });
+        const session = await api.login({
+          username: username.trim(),
+          password,
+        });
         onAuthenticated(session);
-      } else if (mode === "forgot") {
-        const res = await api.forgotPassword(email);
-        if (res.devResetToken) {
-          setToken(res.devResetToken);
-        }
-        setNotice(res.message);
-        setMode("reset");
-      } else if (mode === "reset") {
-        await api.resetPassword(token, password);
-        setNotice("Password reset! Sign in with your new password.");
-        setPassword("");
-        setMode("login");
+      } else if (mode === "login") {
+        const session = await api.login({
+          username: username.trim(),
+          password,
+        });
+        onAuthenticated(session);
       } else if (mode === "pair") {
         const redeemed = await api.redeemPairingCode({
           code: token,
@@ -89,7 +75,7 @@ export function AuthScreen({
       } else {
         const detail = err instanceof Error ? err.message : String(err);
         setError(
-          `Unable to reach KIGLY server (${detail}). Ensure 'node apps/api/src/server.ts' is running on port 4000.`,
+          `Unable to reach KIGLY server (${detail}). Ensure KIGLY server is running.`,
         );
       }
     } finally {
@@ -111,8 +97,9 @@ export function AuthScreen({
         </div>
 
         <p style={{ fontSize: "0.88rem", color: "var(--text-muted)" }}>
-          Devices only connect with your explicit approval. MVP connections are protected with
-          TLS and strict account/device access controls.
+          {mode === "register"
+            ? "Pick a username and password to save your account and sign right in."
+            : "Devices only connect with your explicit approval. Sign in with your username and password."}
         </p>
 
         {error && (
@@ -127,69 +114,54 @@ export function AuthScreen({
         )}
 
         <form onSubmit={handleSubmit}>
-          {mode === "register" && (
+          {(mode === "login" || mode === "register") && (
             <label className="kigly-field">
-              <span>Display name</span>
+              <span>Username</span>
               <input
                 className="kigly-input"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
+                type="text"
+                autoComplete="username"
+                placeholder="e.g. pixie_08"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
                 required
-                maxLength={64}
-              />
-            </label>
-          )}
-
-          {(mode === "login" || mode === "register" || mode === "forgot") && (
-            <label className="kigly-field">
-              <span>Email</span>
-              <input
-                className="kigly-input"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </label>
-          )}
-
-          {(mode === "verify" || mode === "reset" || mode === "pair") && (
-            <label className="kigly-field">
-              <span>
-                {mode === "verify"
-                  ? "Verification token"
-                  : mode === "reset"
-                    ? "Reset token"
-                    : "6-digit pairing code"}
-              </span>
-              <input
-                className="kigly-input"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                required
+                minLength={3}
+                maxLength={mode === "register" ? 32 : 254}
               />
             </label>
           )}
 
           {mode === "pair" && (
-            <label className="kigly-field">
-              <span>Device name</span>
-              <input
-                className="kigly-input"
-                value={deviceName}
-                onChange={(e) => setDeviceName(e.target.value)}
-                required
-                maxLength={64}
-              />
-            </label>
+            <>
+              <label className="kigly-field">
+                <span>6-digit pairing code</span>
+                <input
+                  className="kigly-input"
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                  required
+                />
+              </label>
+              <label className="kigly-field">
+                <span>Device name</span>
+                <input
+                  className="kigly-input"
+                  value={deviceName}
+                  onChange={(e) => setDeviceName(e.target.value)}
+                  required
+                  maxLength={64}
+                />
+              </label>
+            </>
           )}
 
-          {(mode === "login" || mode === "register" || mode === "reset") && (
+          {(mode === "login" || mode === "register") && (
             <label className="kigly-field">
-              <span>{mode === "reset" ? "New password (10+ chars)" : "Password"}</span>
+              <span>{mode === "register" ? "Password (10+ chars)" : "Password"}</span>
               <input
                 className="kigly-input"
                 type="password"
+                autoComplete={mode === "register" ? "new-password" : "current-password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
@@ -205,13 +177,7 @@ export function AuthScreen({
                 ? "Sign in"
                 : mode === "register"
                   ? "Create account"
-                  : mode === "verify"
-                    ? "Verify email"
-                    : mode === "forgot"
-                      ? "Send reset link"
-                      : mode === "pair"
-                        ? "Connect device"
-                        : "Reset password"}
+                  : "Connect device"}
           </button>
         </form>
 
@@ -228,7 +194,11 @@ export function AuthScreen({
             <button
               type="button"
               className="kigly-btn kigly-btn-secondary"
-              onClick={() => setMode("login")}
+              onClick={() => {
+                setError(null);
+                setNotice(null);
+                setMode("login");
+              }}
             >
               Back to sign in
             </button>
@@ -238,21 +208,22 @@ export function AuthScreen({
               <button
                 type="button"
                 className="kigly-btn kigly-btn-secondary"
-                onClick={() => setMode("register")}
+                onClick={() => {
+                  setError(null);
+                  setNotice(null);
+                  setMode("register");
+                }}
               >
                 Create account
               </button>
               <button
                 type="button"
                 className="kigly-btn kigly-btn-secondary"
-                onClick={() => setMode("forgot")}
-              >
-                Forgot password
-              </button>
-              <button
-                type="button"
-                className="kigly-btn kigly-btn-secondary"
-                onClick={() => setMode("pair")}
+                onClick={() => {
+                  setError(null);
+                  setNotice(null);
+                  setMode("pair");
+                }}
               >
                 Connect a device
               </button>

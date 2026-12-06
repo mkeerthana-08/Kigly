@@ -446,3 +446,14 @@ Single-Server Packaging & Free Public Hosting Setup (2026-12-05):
 - Added `scripts/start.mjs` and root `"build"` / `"start"` scripts in `package.json`,
   plus `render.yaml` (Render free web service blueprint), `Dockerfile`,
   `.dockerignore`, and `apps/api/test/static-web.test.ts`.
+
+Username + Password Sign-In Update (2026-12-06):
+- Added `validateUsername` (`packages/shared`), `usernameIndex` +
+  `findUserByIdentifier` (`apps/api/src/store/store.ts`), and username-first
+  `handleRegister` / `handleLogin` (`apps/api/src/routes/auth.ts`) so accounts
+  created with Username + Password persist to `db.json` immediately without
+  requiring Gmail/email verification.
+- Updated `AuthScreen.tsx` to use Username + Password for Sign In and Create
+  Account (signing in immediately after saving), and updated `DashboardShell.tsx`
+  to display Username in Settings.
+- Added reload-persistence test in `apps/api/test/auth-and-account.test.ts`.
