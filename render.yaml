@@ -3,12 +3,14 @@ services:
     name: kigly
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build
+    buildCommand: npm install --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /health/ready
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: 24.15.0
       - key: JWT_ACCESS_SECRET
         generateValue: true
       - key: KIGLY_DATA_FILE

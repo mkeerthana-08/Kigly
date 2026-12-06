@@ -213,3 +213,12 @@ Created per `code-like-pro` Section 7a during the full codebase audit and Phase 
 → Connected to / integrated with: GitHub repo `https://github.com/mkeerthana-08/Kigly.git` landing page.
 → Flow: Reader views GitHub repo -> sees centered transparent logo, quickstart (`npm run dev`), single-server deploy (`npm run build` / `npm start` / `render.yaml`), and verification commands (`npm test`, `npm run typecheck`, Python tests).
 → Logic & syntax explained: Standard GitHub-Flavored Markdown with centered `<p align="center">` header so the logo and tagline sit cleanly at the top of the repo page.
+
+
+### `render.yaml` & `.node-version`  [created/modified — 2026-12-05]
+→ Purpose: Fix Render Node runtime version (Node 24 for native `.ts` execution) and ensure `devDependencies` (`typescript`, `vite`) install during `buildCommand` even when `NODE_ENV=production`.
+→ What I did: Added `.node-version` (`24.15.0`), added `NODE_VERSION: 24.15.0` in `render.yaml`, and updated `buildCommand` to `npm install --include=dev && npm run build`.
+→ Packages/imports used: Render YAML / Node runtime version spec.
+→ Connected to / integrated with: Render Web Service builds and `scripts/start.mjs`.
+→ Flow: Render reads `.node-version` + `NODE_VERSION=24.15.0` -> installs Vite/TS with `--include=dev` -> `npm run build` -> `npm start` runs Node 24 native TS server.
+→ Logic & syntax explained: Setting `NODE_ENV=production` at the service level causes `npm install` to skip `devDependencies` unless `--include=dev` is passed.
