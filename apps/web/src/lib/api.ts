@@ -55,6 +55,7 @@ export class KiglyApiClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
   private readonly recentlySentMessageIds = new Set<string>();
+  private readonly recentlySentClientIds = new Set<string>();
   private session: AuthSession | null = null;
   private refreshInFlight: Promise<AuthSession> | null = null;
 
@@ -73,8 +74,20 @@ export class KiglyApiClient {
     }
   }
 
-  wasRecentlySentByTab(messageId: string): boolean {
-    return this.recentlySentMessageIds.has(messageId);
+  private rememberSentClientId(clientMessageId: string | undefined): void {
+    if (!clientMessageId) return;
+    this.recentlySentClientIds.add(clientMessageId);
+    if (this.recentlySentClientIds.size > 200) {
+      const oldest = this.recentlySentClientIds.values().next().value;
+      if (oldest) this.recentlySentClientIds.delete(oldest);
+    }
+  }
+
+  wasRecentlySentByTab(messageId: string | null | undefined, clientMessageId?: string | null): boolean {
+    return Boolean(
+      (messageId && this.recentlySentMessageIds.has(messageId)) ||
+        (clientMessageId && this.recentlySentClientIds.has(clientMessageId)),
+    );
   }
 
   getSession(): AuthSession | null {
@@ -458,6 +471,7 @@ export class KiglyApiClient {
     textContent: string;
     replyToMessageId?: string;
   }): Promise<{ message: MessageRecord; duplicate: boolean }> {
+    this.rememberSentClientId(input.clientMessageId);
     const res = await this.rawRequest<{ message: MessageRecord; duplicate: boolean }>("/api/messages", {
       method: "POST",
       body: JSON.stringify(input),
@@ -529,6 +543,7 @@ export class KiglyApiClient {
     clientMessageId?: string;
     caption?: string;
   }): Promise<{ attachment: AttachmentRecord; message: MessageRecord | null }> {
+    this.rememberSentClientId(input.clientMessageId);
     const res = await this.rawRequest<{ attachment: AttachmentRecord; message: MessageRecord | null }>(
       "/api/attachments/complete",
       {

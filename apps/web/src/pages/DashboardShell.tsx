@@ -85,12 +85,18 @@ export function DashboardShell({
           if (ev.event === SOCKET_EVENTS.notificationAlert) {
             const payload = ev.data as {
               notification?: NotificationHistoryItem;
+              clientMessageId?: string | null;
               soundEnabled?: boolean;
               isTest?: boolean;
             };
             const notif = payload.notification;
             if (!notif || notif.suppressedByPolicy) return;
-            if (!payload.isTest && notif.messageId && api.wasRecentlySentByTab(notif.messageId)) return;
+            if (
+              !payload.isTest &&
+              api.wasRecentlySentByTab(notif.messageId, payload.clientMessageId)
+            ) {
+              return;
+            }
 
             const toastId = notif.id;
             setToasts((prev) => [

@@ -275,3 +275,16 @@ Created per `code-like-pro` Section 7a during the full codebase audit and Phase 
   6-digit pairing code -> Sign In -> Connect a device -> owner approves in Devices; `KIGLY-...` invite -> Chats -> Contacts & Invites -> owner accepts contact.
 → Logic & syntax explained:
   • Filtering `client.deviceId === null` inside `emitToWebSessions` prevents double-emitting to already-notified paired `deviceId` sockets while guaranteeing web tabs never miss live messages.
+
+
+### `apps/api/src/routes/settings.ts`, `apps/web/src/lib/api.ts`, `apps/web/src/pages/DashboardShell.tsx`, `apps/web/src/pages/ChatsPanel.tsx` & `apps/web/src/styles/theme.css`  [modified — 2026-12-06]
+→ Purpose: Eliminate self-echo popup notification race on the sending tab and make mobile Chats layout responsive while clarifying Contacts vs My Devices.
+→ What I did:
+  - Included `clientMessageId` in `notification:alert` WebSocket payloads (`settings.ts`) and recorded `clientMessageId` before awaiting HTTP responses inside `api.ts` so `wasRecentlySentByTab` prevents the sending tab from popping up on its own messages while all other devices/tabs still alert.
+  - Replaced inline fixed-width `ChatsPanel` grid with responsive `.kigly-chats-grid` in `theme.css` (1-column stack under `780px` width for phones) and clarified the `Contacts & Invites` description.
+→ Packages/imports used: React, TypeScript, CSS Grid.
+→ Connected to / integrated with: `ChatsPanel.tsx` -> `KiglyApiClient` -> `DashboardShell.tsx`.
+→ Flow:
+  Send message -> `rememberSentClientId(clientMessageId)` immediately -> HTTP POST + WebSocket `notification:alert` -> sending tab skips own echo; receiver phone/other tab pops up toast + OS alert + chime.
+→ Logic & syntax explained:
+  • Tracking `clientMessageId` pre-flight avoids the race where a WebSocket broadcast reaches the browser before the HTTP response resolves.

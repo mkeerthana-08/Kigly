@@ -295,3 +295,27 @@ input {
   padding: 12px 14px;
   box-shadow: 0 12px 32px rgba(35, 31, 46, 0.16);
 }
+
+.kigly-chats-grid {
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  gap: 18px;
+}
+
+@media (max-width: 780px) {
+  .kigly-chats-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kigly-chats-grid {
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  gap: 18px;
+}
+
+@media (max-width: 780px) {
+  .kigly-chats-grid {
+    grid-template-columns: 1fr;
+  }
+}

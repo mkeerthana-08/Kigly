@@ -132,7 +132,7 @@ export function ChatsPanel({
   }
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "280px 1fr", gap: 18 }}>
+    <div className="kigly-chats-grid">
       <div>
         <div className="kigly-card">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -167,8 +167,8 @@ export function ChatsPanel({
         <div className="kigly-card">
           <h2 style={{ marginTop: 0, fontSize: "1.05rem" }}>Contacts &amp; Invites</h2>
           <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginTop: 0 }}>
-            Add another user account with a <code>KIGLY-...</code> invite code. To pair your own
-            laptop &amp; phone, use <strong>Devices → Add a device</strong>.
+            <strong>For adding a different user only.</strong> If your laptop &amp; phone use the
+            same account, just chat in <strong>My Devices</strong> above — no invite code needed.
           </p>
           <button
             type="button"

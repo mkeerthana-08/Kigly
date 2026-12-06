@@ -151,6 +151,7 @@ export async function recordAndEmitNotification(
   if (!item.suppressedByPolicy) {
     hub.emitToUser(recipientUserId, SOCKET_EVENTS.notificationAlert, {
       notification: item,
+      clientMessageId: msg.clientMessageId,
       soundEnabled,
       senderUserId,
       senderDeviceId,
