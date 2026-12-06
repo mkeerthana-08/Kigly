@@ -142,6 +142,17 @@ export class RealtimeHub {
     }
   }
 
+  emitToWebSessions(userId: string, event: string, data: unknown): void {
+    const set = this.userSockets.get(userId);
+    if (!set) return;
+    const frame = encodeWsFrame(0x1, Buffer.from(JSON.stringify({ event, data }), "utf8"));
+    for (const client of set) {
+      if (client.deviceId === null && !client.socket.destroyed) {
+        client.socket.write(frame);
+      }
+    }
+  }
+
   disconnectDevice(deviceId: string, code = 4001, reason = "DEVICE_REVOKED"): void {
     const set = this.deviceSockets.get(deviceId);
     if (!set) return;

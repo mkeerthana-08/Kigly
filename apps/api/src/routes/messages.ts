@@ -245,10 +245,8 @@ export async function handleSendMessage(
       }
     }
 
-    // Also notify web browser sessions logged in via account session without deviceId
-    if (uid !== user.id || devices.length === 0) {
-      deps.hub.emitToUser(uid, SOCKET_EVENTS.messageNew, { message });
-    }
+    // Also notify browser sessions signed in directly via account session (without deviceId)
+    deps.hub.emitToWebSessions(uid, SOCKET_EVENTS.messageNew, { message });
     if (uid !== user.id || conv.isSelfConversation) {
       await recordAndEmitNotification(deps.hub, deps.store, uid, user.id, deviceId, message, nowMs);
     }

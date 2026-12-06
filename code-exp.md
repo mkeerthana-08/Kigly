@@ -261,3 +261,17 @@ Created per `code-like-pro` Section 7a during the full codebase audit and Phase 
 → Connected to / integrated with: `LandingHome.tsx`, `AuthScreen.tsx`, `DashboardShell.tsx`.
 → Flow: Clean `theme.css` compiles without warnings and styles the static pastel wave background, centered transparent heart logo, and tagline underneath.
 → Logic & syntax explained: Eliminating duplicate selectors ensures `.kigly-landing` and `.kigly-landing-tagline` rules cannot shadow or conflict.
+
+
+### `apps/api/src/routes/contacts.ts`, `apps/api/src/realtime/ws-hub.ts`, `apps/api/src/routes/messages.ts`, `apps/api/src/routes/attachments.ts`, `apps/web/src/pages/DevicesPanel.tsx`, `apps/web/src/pages/ChatsPanel.tsx` & `apps/api/test/messaging-and-contacts.test.ts`  [modified — 2026-12-06]
+→ Purpose: Clarify Device Pairing (6-digit code via Sign In → Connect a device) vs Contact Invites (`KIGLY-...` via Chats) and ensure direct web sessions always receive live `message:new` / `attachment:available` updates even when paired devices exist.
+→ What I did:
+  - Added explicit 6-digit check in `handleRedeemContactInvite` returning `PAIRING_CODE_IN_CONTACTS` with guidance when someone enters a device pairing code in the Contacts box.
+  - Added `emitToWebSessions` on `RealtimeHub` (`client.deviceId === null`) and used it in `messages.ts` and `attachments.ts` so browser tabs signed in without a `deviceId` always stay synced alongside paired devices without duplicating frames.
+  - Clarified wording in `DevicesPanel.tsx` and `ChatsPanel.tsx` and added a test in `apps/api/test/messaging-and-contacts.test.ts`.
+→ Packages/imports used: `@kigly/shared`, Node `node:test`, React.
+→ Connected to / integrated with: `DevicesPanel.tsx` <-> `pairing.ts`; `ChatsPanel.tsx` <-> `contacts.ts`; `RealtimeHub` <-> `DashboardShell.tsx` / `ChatsPanel.tsx`.
+→ Flow:
+  6-digit pairing code -> Sign In -> Connect a device -> owner approves in Devices; `KIGLY-...` invite -> Chats -> Contacts & Invites -> owner accepts contact.
+→ Logic & syntax explained:
+  • Filtering `client.deviceId === null` inside `emitToWebSessions` prevents double-emitting to already-notified paired `deviceId` sockets while guaranteeing web tabs never miss live messages.

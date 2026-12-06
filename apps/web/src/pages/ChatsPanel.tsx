@@ -166,6 +166,10 @@ export function ChatsPanel({
 
         <div className="kigly-card">
           <h2 style={{ marginTop: 0, fontSize: "1.05rem" }}>Contacts &amp; Invites</h2>
+          <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginTop: 0 }}>
+            Add another user account with a <code>KIGLY-...</code> invite code. To pair your own
+            laptop &amp; phone, use <strong>Devices → Add a device</strong>.
+          </p>
           <button
             type="button"
             className="kigly-btn"
@@ -183,7 +187,7 @@ export function ChatsPanel({
           <form onSubmit={handleRedeemInvite} style={{ display: "flex", gap: 6, marginBottom: 12 }}>
             <input
               className="kigly-input"
-              placeholder="Enter invite code"
+              placeholder="Enter KIGLY-... invite code"
               value={redeemCode}
               onChange={(e) => setRedeemCode(e.target.value)}
               style={{ flex: 1, minWidth: 0 }}

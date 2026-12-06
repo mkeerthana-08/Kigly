@@ -103,7 +103,16 @@ export async function handleRedeemContactInvite(
     throw new HttpError(400, "INVALID_INVITE_CODE", "Valid inviteCode is required.");
   }
 
-  const invite = deps.store.findContactInviteByHash(sha256Hex(body.inviteCode.trim().toUpperCase()));
+  const normalizedCode = body.inviteCode.trim().toUpperCase();
+  if (/^\d{6}$/.test(normalizedCode)) {
+    throw new HttpError(
+      400,
+      "PAIRING_CODE_IN_CONTACTS",
+      "That is a 6-digit device pairing code. Open Sign In → 'Connect a device' on your phone/other device instead, or enter a KIGLY-... contact invite code here.",
+    );
+  }
+
+  const invite = deps.store.findContactInviteByHash(sha256Hex(normalizedCode));
   if (!invite) {
     throw new HttpError(404, "INVITE_NOT_FOUND", "Invitation code is invalid.");
   }

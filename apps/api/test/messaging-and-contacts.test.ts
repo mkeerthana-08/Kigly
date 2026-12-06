@@ -398,3 +398,21 @@ test("offline queue delivers pending messages on reconnect without duplicates, a
     await srv.close();
   }
 });
+
+test("redeeming a 6-digit device pairing code in contacts gives actionable guidance", async () => {
+  const srv = await startTestServer();
+  try {
+    const owner = await createUser(srv.baseUrl, "guide@example.com", "Guide");
+    const badRedeem = await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/contacts/redeem",
+      { inviteCode: "123456" },
+      owner.token,
+    );
+    assert.equal(badRedeem.status, 400);
+    assert.equal(badRedeem.json.error.code, "PAIRING_CODE_IN_CONTACTS");
+  } finally {
+    await srv.close();
+  }
+});

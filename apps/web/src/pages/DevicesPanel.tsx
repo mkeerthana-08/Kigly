@@ -140,7 +140,7 @@ export function DevicesPanel({ api, realtimeTick }: DevicesPanelProps): React.Re
             }}
           >
             <div style={{ fontSize: "0.9rem", color: "var(--text-muted)" }}>
-              Enter this one-time code on your new device (expires in {secondsLeft}s):
+              On your phone or other device, open KIGLY → Sign In → click <strong>Connect a device</strong> and enter this 6-digit code (expires in {secondsLeft}s):
             </div>
             <div style={{ fontSize: "2rem", fontWeight: 700, letterSpacing: "0.18em", marginTop: 4 }}>
               {pairingCode.code}

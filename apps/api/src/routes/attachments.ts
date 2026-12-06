@@ -341,15 +341,13 @@ export async function handleCompleteUpload(
             });
           }
         }
-        if (uid !== user.id || devices.length === 0) {
-          deps.hub.emitToUser(uid, SOCKET_EVENTS.attachmentAvailable, {
-            attachment,
-            message: createdMessage,
-          });
-          deps.hub.emitToUser(uid, SOCKET_EVENTS.messageNew, {
-            message: createdMessage,
-          });
-        }
+        deps.hub.emitToWebSessions(uid, SOCKET_EVENTS.attachmentAvailable, {
+          attachment,
+          message: createdMessage,
+        });
+        deps.hub.emitToWebSessions(uid, SOCKET_EVENTS.messageNew, {
+          message: createdMessage,
+        });
         if (uid !== user.id || conv.isSelfConversation) {
           await recordAndEmitNotification(
             deps.hub,
