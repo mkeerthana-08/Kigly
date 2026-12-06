@@ -252,3 +252,12 @@ Created per `code-like-pro` Section 7a during the full codebase audit and Phase 
   Message / image / test alert -> `recordAndEmitNotification` checks enabled, category, mute, Quiet Hours -> if allowed, emits `notification:alert` -> signed-in browsers show floating toast + OS/ServiceWorker popup + chime (if soundEnabled); if DND active, stored silently as `Delivered quietly`.
 → Logic & syntax explained:
   • Using Service Worker `registration.showNotification` when available ensures Android browsers display OS popups instead of throwing `Illegal constructor` on `new Notification()`, while in-app toasts guarantee visual alerts on every browser even without OS permission.
+
+
+### `apps/web/src/styles/theme.css`  [modified — 2026-12-06]
+→ Purpose: Remove stale leftover cloud/background CSS definitions (`.kigly-cloud-*` / `/kigly-clouds-bg.jpg`) so `.kigly-landing` and `.kigly-landing-tagline` have a single clean definition with zero Vite build warnings.
+→ What I did: Deleted dead `.kigly-cloud-*` / `kigly-cloud-glide` block above `.kigly-sr-only`.
+→ Packages/imports used: CSS.
+→ Connected to / integrated with: `LandingHome.tsx`, `AuthScreen.tsx`, `DashboardShell.tsx`.
+→ Flow: Clean `theme.css` compiles without warnings and styles the static pastel wave background, centered transparent heart logo, and tagline underneath.
+→ Logic & syntax explained: Eliminating duplicate selectors ensures `.kigly-landing` and `.kigly-landing-tagline` rules cannot shadow or conflict.
