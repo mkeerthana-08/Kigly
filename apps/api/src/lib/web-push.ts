@@ -145,13 +145,28 @@ export async function dispatchWebPushToSubscription(
   }
 }
 
+export interface WebPushTargetFilter {
+  excludeEndpoint?: string | undefined;
+  targetDeviceId?: string | undefined;
+  targetSubscriptionId?: string | undefined;
+}
+
 export async function sendWebPushToUser(
   store: KiglyStore,
   userId: string,
   payload: WebPushPayload,
   logger?: Logger,
+  filter?: WebPushTargetFilter,
 ): Promise<number> {
-  const subs = store.listWebPushSubscriptions(userId);
+  let subs = store.listWebPushSubscriptions(userId);
+  if (filter?.excludeEndpoint) {
+    subs = subs.filter((s) => s.endpoint !== filter.excludeEndpoint);
+  }
+  if (filter?.targetSubscriptionId) {
+    subs = subs.filter((s) => s.id === filter.targetSubscriptionId);
+  } else if (filter?.targetDeviceId) {
+    subs = subs.filter((s) => s.deviceId === filter.targetDeviceId);
+  }
   if (subs.length === 0) return 0;
 
   const vapid = await ensureVapidKeys(store);

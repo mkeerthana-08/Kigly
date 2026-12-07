@@ -493,3 +493,20 @@ Final Logo & Background W3C Web Push + Send Notification (2026-12-07):
   and locked mobile/desktop apps receive real OS push pop-ups unless DND is active.
 - Added `POST /api/notifications/send` and the **Send Notification Across Devices**
   card in `NotificationsPanel.tsx`.
+
+Device-Targeted Notifications, Sender Exclusion & UI Reorg (2026-12-07):
+- Added `GET /api/notifications/targets` (`settings.ts` & `app.ts`) and friendly
+  device labels on Web Push subscriptions (`notifications.ts` & `store.ts`) so
+  Chats, Send Notification, and Share a Private Image all let you select a
+  specific connected device by name or an accepted contact instead of forced
+  all-device broadcasts.
+- Excluded the sending browser endpoint (`excludeEndpoint`), sending tab
+  (`senderTabId` + `recentlySentNotificationIds`), and non-matching
+  `targetDeviceId` in `web-push.ts`, `settings.ts`, `messages.ts`,
+  `attachments.ts`, `api.ts`, and `DashboardShell.tsx` so notifications only pop
+  up on the recipient device, never on the sender.
+- Fixed `handleGetNotificationSettings` so stale JWT `deviceId` values after
+  server restarts fall back cleanly to global settings instead of triggering
+  `"Could not load notifications."`, moved **Send Notification** out of
+  `NotificationsPanel.tsx` into `ChatsPanel.tsx`, and added named device
+  selection to `SharePanel.tsx`.

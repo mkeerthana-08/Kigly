@@ -248,7 +248,13 @@ export async function handleSendMessage(
     // Also notify browser sessions signed in directly via account session (without deviceId)
     deps.hub.emitToWebSessions(uid, SOCKET_EVENTS.messageNew, { message });
     if (uid !== user.id || conv.isSelfConversation) {
-      await recordAndEmitNotification(deps.hub, deps.store, uid, user.id, deviceId, message, nowMs);
+      await recordAndEmitNotification(deps.hub, deps.store, uid, user.id, deviceId, message, nowMs, {
+        excludeEndpoint: typeof body.excludeEndpoint === "string" ? body.excludeEndpoint : undefined,
+        senderTabId: typeof body.senderTabId === "string" ? body.senderTabId : undefined,
+        targetDeviceId: typeof body.targetDeviceId === "string" ? body.targetDeviceId : undefined,
+        targetSubscriptionId:
+          typeof body.targetSubscriptionId === "string" ? body.targetSubscriptionId : undefined,
+      });
     }
   }
 

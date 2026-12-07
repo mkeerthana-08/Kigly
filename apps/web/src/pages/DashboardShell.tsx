@@ -94,6 +94,8 @@ export function DashboardShell({
       soundEnabled: boolean,
       isTest: boolean,
       clientMessageId?: string | null,
+      senderTabId?: string | null,
+      targetDeviceId?: string | null,
     ) => {
       if (notif.suppressedByPolicy) return;
       if (seenAlertIdsRef.current.has(notif.id)) return;
@@ -102,7 +104,12 @@ export function DashboardShell({
         const oldest = seenAlertIdsRef.current.values().next().value;
         if (oldest) seenAlertIdsRef.current.delete(oldest);
       }
-      if (!isTest && api.wasRecentlySentByTab(notif.messageId, clientMessageId)) {
+      if (!isTest) {
+        if (senderTabId && senderTabId === api.getTabId()) return;
+        if (api.wasRecentlySentByTab(notif.messageId, clientMessageId, notif.id)) return;
+      }
+      const myDeviceId = api.getSession()?.device?.id;
+      if (targetDeviceId && myDeviceId && targetDeviceId !== myDeviceId) {
         return;
       }
 
@@ -151,11 +158,7 @@ export function DashboardShell({
           .filter((item) => !item.readAt && !seenAlertIdsRef.current.has(item.id))
           .reverse();
         for (const item of unseen) {
-          triggerAlert(
-            item,
-            soundEnabledRef.current,
-            item.conversationId === "test" || item.conversationId === "device-alert",
-          );
+          triggerAlert(item, soundEnabledRef.current, item.conversationId === "test");
         }
       } catch {
         // ignore transient poll errors
@@ -184,6 +187,8 @@ export function DashboardShell({
             const payload = ev.data as {
               notification?: NotificationHistoryItem;
               clientMessageId?: string | null;
+              senderTabId?: string | null;
+              targetDeviceId?: string | null;
               soundEnabled?: boolean;
               isTest?: boolean;
             };
@@ -194,6 +199,8 @@ export function DashboardShell({
               payload.soundEnabled ?? soundEnabledRef.current,
               Boolean(payload.isTest),
               payload.clientMessageId,
+              payload.senderTabId,
+              payload.targetDeviceId,
             );
           }
         },

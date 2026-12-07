@@ -5,7 +5,6 @@ import type {
   NotificationPreferenceRecord,
 } from "../../../../packages/shared/src/index.ts";
 import { ApiClientError, type KiglyApiClient } from "../lib/api.ts";
-import { useInstallApp } from "../lib/install.ts";
 import {
   getBrowserNotificationPermission,
   requestBrowserNotificationPermission,
@@ -13,6 +12,7 @@ import {
   unlockNotificationAudio,
   type BrowserNotificationState,
 } from "../lib/notifications.ts";
+import { useInstallApp } from "../lib/install.ts";
 
 export interface NotificationsPanelProps {
   api: KiglyApiClient;
@@ -33,16 +33,13 @@ export function NotificationsPanel({
   );
   const { installed, isIos, installApp } = useInstallApp();
   const [testing, setTesting] = useState(false);
-  const [sendingCustom, setSendingCustom] = useState(false);
-  const [customTarget, setCustomTarget] = useState<string>("self");
-  const [customTitle, setCustomTitle] = useState("");
-  const [customMessage, setCustomMessage] = useState("");
   const [pushCount, setPushCount] = useState<number | null>(null);
   const [pushNote, setPushNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
+    setError(null);
     try {
       const [sRes, hRes, cRes, pushRes] = await Promise.all([
         api.getNotificationSettings(),
@@ -131,35 +128,6 @@ export function NotificationsPanel({
     }
   }
 
-  async function handleSendCustom(e: React.FormEvent): Promise<void> {
-    e.preventDefault();
-    if (!customMessage.trim()) return;
-    unlockNotificationAudio();
-    setError(null);
-    setNotice(null);
-    setSendingCustom(true);
-    try {
-      const res = await api.sendCustomNotification({
-        ...(customTarget !== "self" ? { recipientUserId: customTarget } : {}),
-        ...(customTitle.trim() ? { title: customTitle.trim() } : {}),
-        message: customMessage.trim(),
-      });
-      setCustomMessage("");
-      if (res.suppressedByPolicy) {
-        setNotice("Recipient DND / Quiet Hours or mute is active — delivered quietly to history.");
-      } else {
-        setNotice(
-          `Notification sent across devices${res.webPushCount ? ` (${res.webPushCount} background push delivered)` : ""}!`,
-        );
-      }
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Could not send notification.");
-    } finally {
-      setSendingCustom(false);
-    }
-  }
-
   return (
     <>
       {error && <div role="alert" className="kigly-banner kigly-banner-error">{error}</div>}
@@ -215,54 +183,6 @@ export function NotificationsPanel({
             </button>
           </div>
         </div>
-      </div>
-
-      <div className="kigly-card">
-        <h2 style={{ marginTop: 0 }}>Send Notification Across Devices</h2>
-        <p style={{ color: "var(--text-muted)", marginTop: 0, fontSize: "0.9rem" }}>
-          Send an alert directly to all of your devices (or an accepted contact). Respects DND / Quiet Hours.
-        </p>
-        <form onSubmit={handleSendCustom}>
-          <label className="kigly-field">
-            <span>Send to</span>
-            <select
-              className="kigly-input"
-              value={customTarget}
-              onChange={(e) => setCustomTarget(e.target.value)}
-            >
-              <option value="self">All my connected devices</option>
-              {contacts.map((c) => (
-                <option key={c.id} value={c.peerUserId}>
-                  {c.nickname ?? c.peerDisplayName}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="kigly-field">
-            <span>Title (optional)</span>
-            <input
-              className="kigly-input"
-              placeholder="KIGLY"
-              value={customTitle}
-              onChange={(e) => setCustomTitle(e.target.value)}
-              maxLength={60}
-            />
-          </label>
-          <label className="kigly-field">
-            <span>Notification message</span>
-            <input
-              className="kigly-input"
-              placeholder="Write a notification to send..."
-              value={customMessage}
-              onChange={(e) => setCustomMessage(e.target.value)}
-              maxLength={160}
-              required
-            />
-          </label>
-          <button type="submit" className="kigly-btn" disabled={sendingCustom}>
-            {sendingCustom ? "Sending..." : "Send notification"}
-          </button>
-        </form>
       </div>
 
       {settings && (

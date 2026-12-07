@@ -4,12 +4,18 @@ import {
   ApiClientError,
   type ConversationWithTitle,
   type KiglyApiClient,
+  type NotificationTargetsResponse,
 } from "../lib/api.ts";
 
 export interface ChatsPanelProps {
   api: KiglyApiClient;
   currentUserId: string;
   realtimeTick: number;
+}
+
+function formatTargetDeviceLabel(label: string, platform: string, isOnline: boolean): string {
+  const kind = platform === "android" ? "Phone" : platform === "windows" ? "Laptop / PC" : "Web";
+  return `${label} (${kind}${isOnline ? " · Online" : ""})`;
 }
 
 export function ChatsPanel({
@@ -19,7 +25,13 @@ export function ChatsPanel({
 }: ChatsPanelProps): React.ReactElement {
   const [conversations, setConversations] = useState<ConversationWithTitle[]>([]);
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
+  const [targets, setTargets] = useState<NotificationTargetsResponse>({
+    devices: [],
+    pushTargets: [],
+    contacts: [],
+  });
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [messageTargetValue, setMessageTargetValue] = useState("");
   const [messages, setMessages] = useState<MessageRecord[]>([]);
   const [draft, setDraft] = useState("");
   const [replyTo, setReplyTo] = useState<MessageRecord | null>(null);
@@ -27,16 +39,23 @@ export function ChatsPanel({
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
   const [generatedInvite, setGeneratedInvite] = useState<string | null>(null);
   const [redeemCode, setRedeemCode] = useState("");
+  const [notifTargetValue, setNotifTargetValue] = useState("");
+  const [notifTitle, setNotifTitle] = useState("KIGLY");
+  const [notifMessage, setNotifMessage] = useState("");
+  const [notifStatus, setNotifStatus] = useState<string | null>(null);
+  const [sendingNotif, setSendingNotif] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadOverview = useCallback(async () => {
     try {
-      const [convRes, contactRes] = await Promise.all([
+      const [convRes, contactRes, targetsRes] = await Promise.all([
         api.listConversations(),
         api.listContacts(),
+        api.listNotificationTargets().catch(() => ({ devices: [], pushTargets: [], contacts: [] })),
       ]);
       setConversations(convRes.conversations);
       setContacts(contactRes.contacts);
+      setTargets(targetsRes);
       if (!activeConvId && convRes.conversations[0]) {
         setActiveConvId(convRes.conversations[0].id);
       }
@@ -96,6 +115,19 @@ export function ChatsPanel({
     }
   }
 
+  function parseDeviceOrPushSelection(value: string): {
+    targetDeviceId?: string;
+    targetSubscriptionId?: string;
+  } {
+    if (value.startsWith("device:")) {
+      return { targetDeviceId: value.slice("device:".length) };
+    }
+    if (value.startsWith("push:")) {
+      return { targetSubscriptionId: value.slice("push:".length) };
+    }
+    return {};
+  }
+
   async function handleSend(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     if (!activeConvId || !draft.trim()) return;
@@ -104,12 +136,16 @@ export function ChatsPanel({
       typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
         ? crypto.randomUUID()
         : `${Date.now()}-${Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+    const targetOpts = activeConv?.isSelfConversation
+      ? parseDeviceOrPushSelection(messageTargetValue)
+      : {};
     try {
       await api.sendMessage({
         conversationId: activeConvId,
         clientMessageId,
         textContent: draft,
         ...(replyTo ? { replyToMessageId: replyTo.id } : {}),
+        ...targetOpts,
       });
       setDraft("");
       setReplyTo(null);
@@ -117,6 +153,38 @@ export function ChatsPanel({
       await loadOverview();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Message failed to send.");
+    }
+  }
+
+  async function handleSendCustomNotification(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!notifTargetValue || !notifMessage.trim()) return;
+    setError(null);
+    setNotifStatus(null);
+    setSendingNotif(true);
+    try {
+      const payload: {
+        recipientUserId?: string;
+        targetDeviceId?: string;
+        targetSubscriptionId?: string;
+        title?: string;
+        message: string;
+      } = {
+        title: notifTitle.trim() || "KIGLY",
+        message: notifMessage.trim(),
+      };
+      if (notifTargetValue.startsWith("contact:")) {
+        payload.recipientUserId = notifTargetValue.slice("contact:".length);
+      } else if (notifTargetValue !== "all") {
+        Object.assign(payload, parseDeviceOrPushSelection(notifTargetValue));
+      }
+      await api.sendCustomNotification(payload);
+      setNotifMessage("");
+      setNotifStatus("Notification sent only to the selected recipient.");
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not send notification.");
+    } finally {
+      setSendingNotif(false);
     }
   }
 
@@ -141,6 +209,11 @@ export function ChatsPanel({
       setError(err instanceof ApiClientError ? err.message : "Could not redeem invite.");
     }
   }
+
+  const localEndpoint = api.getLocalPushEndpoint();
+  const otherDevices = targets.devices.filter((d) => !d.isSelfDevice);
+  const otherPushTargets = targets.pushTargets.filter((p) => p.endpoint !== localEndpoint);
+  const activeConv = conversations.find((c) => c.id === activeConvId) ?? null;
 
   return (
     <div className="kigly-chats-grid">
@@ -176,10 +249,88 @@ export function ChatsPanel({
         </div>
 
         <div className="kigly-card">
-          <h2 style={{ marginTop: 0, fontSize: "1.05rem" }}>Contacts &amp; Invites</h2>
+          <h2 style={{ marginTop: 0, fontSize: "1.05rem" }}>Send Notification</h2>
           <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginTop: 0 }}>
-            <strong>For adding a different user only.</strong> If your laptop &amp; phone use the
-            same account, just chat in <strong>My Devices</strong> above — no invite code needed.
+            Alert a chosen device by name or an accepted contact. Never notifies the sending device.
+          </p>
+          {notifStatus && (
+            <div role="status" className="kigly-banner kigly-banner-success">
+              {notifStatus}
+            </div>
+          )}
+          <form onSubmit={handleSendCustomNotification}>
+            <label className="kigly-field">
+              <span>Send to</span>
+              <select
+                className="kigly-input"
+                value={notifTargetValue}
+                onChange={(e) => setNotifTargetValue(e.target.value)}
+                required
+              >
+                <option value="">Select device or contact...</option>
+                {otherDevices.map((d) => (
+                  <option key={d.key} value={d.key}>
+                    {formatTargetDeviceLabel(d.label, d.platform, d.isOnline)}
+                  </option>
+                ))}
+                {otherPushTargets.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.label} (Web Push)
+                  </option>
+                ))}
+                {targets.contacts.map((c) => (
+                  <option key={c.key} value={c.key}>
+                    {c.label} (Contact)
+                  </option>
+                ))}
+                <option value="all">All other connected devices</option>
+              </select>
+            </label>
+            {otherDevices.length === 0 && otherPushTargets.length === 0 && (
+              <p style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: -4 }}>
+                Pair another device under <strong>Devices</strong> or enable browser alerts there so
+                it appears here by name.
+              </p>
+            )}
+            <label className="kigly-field">
+              <span>Title (optional)</span>
+              <input
+                className="kigly-input"
+                value={notifTitle}
+                onChange={(e) => setNotifTitle(e.target.value)}
+                placeholder="KIGLY"
+                maxLength={120}
+              />
+            </label>
+            <label className="kigly-field">
+              <span>Notification message</span>
+              <input
+                className="kigly-input"
+                value={notifMessage}
+                onChange={(e) => setNotifMessage(e.target.value)}
+                placeholder="Write a notification to send..."
+                maxLength={500}
+                required
+              />
+            </label>
+            <button
+              className="kigly-btn"
+              type="submit"
+              disabled={sendingNotif || !notifTargetValue || !notifMessage.trim()}
+            >
+              {sendingNotif ? "Sending..." : "Send notification"}
+            </button>
+          </form>
+        </div>
+
+        <details className="kigly-card">
+          <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: "1.02rem" }}>
+            Contacts &amp; Invites
+          </summary>
+          <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginTop: 10 }}>
+            <strong>For adding a different user account only</strong> (with a{" "}
+            <code>KIGLY-...</code> code). To link your own phone &amp; laptop, use{" "}
+            <strong>Devices → Add a device</strong>.
           </p>
           <button
             type="button"
@@ -250,7 +401,7 @@ export function ChatsPanel({
               </div>
             </div>
           ))}
-        </div>
+        </details>
       </div>
 
       <div className="kigly-card kigly-chat-thread">
@@ -369,6 +520,39 @@ export function ChatsPanel({
 
         {activeConvId && (
           <form onSubmit={handleSend}>
+            {activeConv?.isSelfConversation && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  marginBottom: 8,
+                  flexWrap: "wrap",
+                  fontSize: "0.84rem",
+                }}
+              >
+                <span style={{ color: "var(--text-muted)" }}>Notify device:</span>
+                <select
+                  aria-label="Notify recipient device"
+                  className="kigly-input"
+                  value={messageTargetValue}
+                  onChange={(e) => setMessageTargetValue(e.target.value)}
+                  style={{ width: "auto", minWidth: 210, padding: "6px 10px" }}
+                >
+                  <option value="">All other connected devices</option>
+                  {otherDevices.map((d) => (
+                    <option key={d.key} value={d.key}>
+                      {formatTargetDeviceLabel(d.label, d.platform, d.isOnline)}
+                    </option>
+                  ))}
+                  {otherPushTargets.map((p) => (
+                    <option key={p.key} value={p.key}>
+                      {p.label} (Web Push)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             {replyTo && (
               <div style={{ fontSize: "0.8rem", marginBottom: 6, color: "var(--text-muted)" }}>
                 Replying to: "{replyTo.textContent}"{" "}

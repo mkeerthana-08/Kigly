@@ -357,6 +357,17 @@ export async function handleCompleteUpload(
             deviceId,
             createdMessage,
             nowMs,
+            {
+              excludeEndpoint:
+                typeof body.excludeEndpoint === "string" ? body.excludeEndpoint : undefined,
+              senderTabId: typeof body.senderTabId === "string" ? body.senderTabId : undefined,
+              targetDeviceId:
+                typeof body.targetDeviceId === "string" ? body.targetDeviceId : undefined,
+              targetSubscriptionId:
+                typeof body.targetSubscriptionId === "string"
+                  ? body.targetSubscriptionId
+                  : undefined,
+            },
           );
         }
       }

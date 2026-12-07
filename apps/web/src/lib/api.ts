@@ -51,18 +51,62 @@ export class ApiClientError extends Error {
   }
 }
 
+export interface NotificationTargetsResponse {
+  devices: Array<{
+    key: string;
+    kind: "device";
+    id: string;
+    label: string;
+    platform: DevicePlatform;
+    isOnline: boolean;
+    isSelfDevice: boolean;
+  }>;
+  pushTargets: Array<{
+    key: string;
+    kind: "push";
+    id: string;
+    label: string;
+    endpoint: string;
+  }>;
+  contacts: Array<{
+    key: string;
+    kind: "contact";
+    id: string;
+    label: string;
+  }>;
+}
+
 export class KiglyApiClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly tabId: string;
+  private localPushEndpoint: string | null = null;
   private readonly recentlySentMessageIds = new Set<string>();
   private readonly recentlySentClientIds = new Set<string>();
+  private readonly recentlySentNotificationIds = new Set<string>();
   private session: AuthSession | null = null;
   private refreshInFlight: Promise<AuthSession> | null = null;
 
   constructor(baseUrl: string, fetchImpl: typeof fetch = fetch) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.tabId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     // Wrap fetchImpl so calling this.fetchImpl(...) never binds `this` to KiglyApiClient (avoids browser Illegal invocation).
     this.fetchImpl = (input, init) => fetchImpl(input, init);
+  }
+
+  getTabId(): string {
+    return this.tabId;
+  }
+
+  setLocalPushEndpoint(endpoint: string | null): void {
+    this.localPushEndpoint = endpoint;
+  }
+
+  getLocalPushEndpoint(): string | null {
+    return this.localPushEndpoint;
   }
 
   private rememberSentMessage(messageId: string | undefined): void {
@@ -83,10 +127,24 @@ export class KiglyApiClient {
     }
   }
 
-  wasRecentlySentByTab(messageId: string | null | undefined, clientMessageId?: string | null): boolean {
+  private rememberSentNotification(notificationId: string | undefined): void {
+    if (!notificationId) return;
+    this.recentlySentNotificationIds.add(notificationId);
+    if (this.recentlySentNotificationIds.size > 200) {
+      const oldest = this.recentlySentNotificationIds.values().next().value;
+      if (oldest) this.recentlySentNotificationIds.delete(oldest);
+    }
+  }
+
+  wasRecentlySentByTab(
+    messageId: string | null | undefined,
+    clientMessageId?: string | null,
+    notificationId?: string | null,
+  ): boolean {
     return Boolean(
       (messageId && this.recentlySentMessageIds.has(messageId)) ||
-        (clientMessageId && this.recentlySentClientIds.has(clientMessageId)),
+        (clientMessageId && this.recentlySentClientIds.has(clientMessageId)) ||
+        (notificationId && this.recentlySentNotificationIds.has(notificationId)),
     );
   }
 
@@ -481,11 +539,17 @@ export class KiglyApiClient {
     clientMessageId: string;
     textContent: string;
     replyToMessageId?: string;
+    targetDeviceId?: string;
+    targetSubscriptionId?: string;
   }): Promise<{ message: MessageRecord; duplicate: boolean }> {
     this.rememberSentClientId(input.clientMessageId);
     const res = await this.rawRequest<{ message: MessageRecord; duplicate: boolean }>("/api/messages", {
       method: "POST",
-      body: JSON.stringify(input),
+      body: JSON.stringify({
+        ...input,
+        senderTabId: this.tabId,
+        ...(this.localPushEndpoint ? { excludeEndpoint: this.localPushEndpoint } : {}),
+      }),
     });
     this.rememberSentMessage(res.message?.id);
     return res;
@@ -553,13 +617,19 @@ export class KiglyApiClient {
     attachmentId: string;
     clientMessageId?: string;
     caption?: string;
+    targetDeviceId?: string;
+    targetSubscriptionId?: string;
   }): Promise<{ attachment: AttachmentRecord; message: MessageRecord | null }> {
     this.rememberSentClientId(input.clientMessageId);
     const res = await this.rawRequest<{ attachment: AttachmentRecord; message: MessageRecord | null }>(
       "/api/attachments/complete",
       {
         method: "POST",
-        body: JSON.stringify(input),
+        body: JSON.stringify({
+          ...input,
+          senderTabId: this.tabId,
+          ...(this.localPushEndpoint ? { excludeEndpoint: this.localPushEndpoint } : {}),
+        }),
       },
     );
     this.rememberSentMessage(res.message?.id);
@@ -639,8 +709,10 @@ export class KiglyApiClient {
     return this.rawRequest("/api/notifications/test", { method: "POST", body: "{}" });
   }
 
-  sendCustomNotification(input: {
+  async sendCustomNotification(input: {
     recipientUserId?: string;
+    targetDeviceId?: string;
+    targetSubscriptionId?: string;
     title?: string;
     message: string;
   }): Promise<{
@@ -649,10 +721,25 @@ export class KiglyApiClient {
     webPushCount?: number;
     notification: NotificationHistoryItem;
   }> {
-    return this.rawRequest("/api/notifications/send", {
+    const res = await this.rawRequest<{
+      sent: boolean;
+      suppressedByPolicy: boolean;
+      webPushCount?: number;
+      notification: NotificationHistoryItem;
+    }>("/api/notifications/send", {
       method: "POST",
-      body: JSON.stringify(input),
+      body: JSON.stringify({
+        ...input,
+        senderTabId: this.tabId,
+        ...(this.localPushEndpoint ? { excludeEndpoint: this.localPushEndpoint } : {}),
+      }),
     });
+    this.rememberSentNotification(res.notification?.id);
+    return res;
+  }
+
+  listNotificationTargets(): Promise<NotificationTargetsResponse> {
+    return this.rawRequest("/api/notifications/targets", { method: "GET" });
   }
 
   getVapidPublicKey(): Promise<{ publicKey: string; subscriptionCount: number }> {
@@ -661,6 +748,7 @@ export class KiglyApiClient {
 
   subscribeWebPush(sub: {
     endpoint: string;
+    deviceLabel?: string;
     keys: { p256dh: string; auth: string };
   }): Promise<{ subscribed: boolean; subscriptionCount: number }> {
     return this.rawRequest("/api/push/subscribe", {

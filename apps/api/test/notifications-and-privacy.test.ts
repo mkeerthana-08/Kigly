@@ -27,6 +27,7 @@ async function startTestServer(initialNowMs = Date.UTC(2026, 11, 5, 23, 30, 0)) 
   const { port } = server.address() as AddressInfo;
   return {
     baseUrl: `http://127.0.0.1:${port}`,
+    config,
     store,
     objectStorage,
     setNow: (ms: number) => {
@@ -507,6 +508,136 @@ test("Web Push RFC 8291 encryption, VAPID auth, /api/push/subscribe, and /api/no
     );
     assert.equal(blocked.status, 403);
   } finally {
+    await srv.close();
+  }
+});
+
+test("device-targeted notification only alerts target device and settings tolerate stale device JWT", async () => {
+  const srv = await startTestServer(Date.UTC(2026, 11, 5, 14, 0, 0));
+  const wsUrl = srv.baseUrl.replace(/^http/, "ws") + "/ws";
+  let phoneWs: WebSocket | null = null;
+  let laptopWs: WebSocket | null = null;
+  try {
+    const owner = await createUser(srv.baseUrl, "targeted@example.com", "TargetUser");
+
+    async function pairDevice(deviceName: string, platform: string, deviceType: string) {
+      const code = await reqJson(srv.baseUrl, "POST", "/api/pairing/create", {}, owner.token);
+      assert.equal(code.status, 201);
+      const redeemed = await reqJson(srv.baseUrl, "POST", "/api/pairing/redeem", {
+        code: code.json.pairingCode,
+        deviceName,
+        platform,
+        deviceType,
+      });
+      assert.equal(redeemed.status, 200);
+      const approved = await reqJson(
+        srv.baseUrl,
+        "POST",
+        "/api/pairing/approve",
+        { pairingSessionId: redeemed.json.pairingSessionId },
+        owner.token,
+      );
+      assert.equal(approved.status, 200);
+      const claimed = await reqJson(srv.baseUrl, "POST", "/api/pairing/claim", {
+        pairingSessionId: redeemed.json.pairingSessionId,
+        claimSecret: redeemed.json.claimSecret,
+      });
+      assert.equal(claimed.status, 200);
+      return claimed.json as { accessToken: string; device: { id: string } };
+    }
+
+    const phoneAuth = await pairDevice("Pixel Phone", "android", "phone");
+    const laptopAuth = await pairDevice("Study Laptop", "windows-agent", "laptop");
+
+    const targetsRes = await reqJson(
+      srv.baseUrl,
+      "GET",
+      "/api/notifications/targets",
+      undefined,
+      laptopAuth.accessToken,
+    );
+    assert.equal(targetsRes.status, 200);
+    const phoneTarget = targetsRes.json.devices.find((d: { label: string }) => d.label === "Pixel Phone");
+    const laptopTarget = targetsRes.json.devices.find((d: { label: string }) => d.label === "Study Laptop");
+    assert.ok(phoneTarget);
+    assert.equal(phoneTarget.isSelfDevice, false);
+    assert.equal(laptopTarget.isSelfDevice, true);
+
+    const phoneEvents: Array<{ event: string; data: Record<string, any> }> = [];
+    const laptopEvents: Array<{ event: string; data: Record<string, any> }> = [];
+
+    const connectWs = async (
+      token: string,
+      bucket: Array<{ event: string; data: Record<string, any> }>,
+    ) => {
+      const ws = new WebSocket(wsUrl);
+      await new Promise<void>((resolve, reject) => {
+        ws.addEventListener("open", () => {
+          ws.send(JSON.stringify({ event: "auth", token }));
+          resolve();
+        });
+        ws.addEventListener("error", () => reject(new Error("WS failed")));
+      });
+      ws.addEventListener("message", (ev) => {
+        bucket.push(JSON.parse(String(ev.data)) as { event: string; data: Record<string, any> });
+      });
+      return ws;
+    };
+
+    phoneWs = await connectWs(phoneAuth.accessToken, phoneEvents);
+    laptopWs = await connectWs(laptopAuth.accessToken, laptopEvents);
+    await new Promise((r) => setTimeout(r, 80));
+
+    const sendTargeted = await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/notifications/send",
+      {
+        title: "Call",
+        message: "Only Pixel Phone should ring",
+        targetDeviceId: phoneTarget.id,
+        senderTabId: "laptop-tab-1",
+      },
+      laptopAuth.accessToken,
+    );
+    assert.equal(sendTargeted.status, 200);
+    await new Promise((r) => setTimeout(r, 80));
+
+    assert.equal(
+      phoneEvents.some(
+        (e) =>
+          e.event === "notification:alert" &&
+          e.data.notification?.body === "Only Pixel Phone should ring",
+      ),
+      true,
+    );
+    assert.equal(
+      laptopEvents.some((e) => e.event === "notification:alert"),
+      false,
+    );
+
+    // Implicit deviceId on paired-device token resolves device preferences cleanly (200),
+    // while explicit ?deviceId=missing still rejects with 404.
+    const pairedSettings = await reqJson(
+      srv.baseUrl,
+      "GET",
+      "/api/settings/notifications",
+      undefined,
+      laptopAuth.accessToken,
+    );
+    assert.equal(pairedSettings.status, 200);
+
+    const explicitMissing = await reqJson(
+      srv.baseUrl,
+      "GET",
+      "/api/settings/notifications?deviceId=stale-missing-device",
+      undefined,
+      owner.token,
+    );
+    assert.equal(explicitMissing.status, 404);
+  } finally {
+    phoneWs?.close();
+    laptopWs?.close();
     await srv.close();
   }
 });

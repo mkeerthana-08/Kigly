@@ -74,6 +74,7 @@ import {
   handleGetNotificationSettings,
   handleGetVapidPublicKey,
   handleListNotificationHistory,
+  handleListNotificationTargets,
   handleMarkAllNotificationsRead,
   handleSendCustomNotification,
   handleSendTestNotification,
@@ -197,6 +198,9 @@ export function createAppWithHub(deps: AppDependencies): KiglyAppInstance {
           return;
         case "POST /api/notifications/send":
           await handleSendCustomNotification(req, res, routeDeps);
+          return;
+        case "GET /api/notifications/targets":
+          await handleListNotificationTargets(req, res, routeDeps);
           return;
         case "GET /api/push/vapid-public-key":
           await handleGetVapidPublicKey(req, res, routeDeps);

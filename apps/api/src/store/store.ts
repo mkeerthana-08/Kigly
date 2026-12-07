@@ -138,6 +138,7 @@ export interface StoredWebPushSubscription {
   id: string;
   userId: string;
   deviceId: string | null;
+  deviceLabel?: string;
   endpoint: string;
   p256dh: string;
   auth: string;

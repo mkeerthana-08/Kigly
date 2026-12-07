@@ -4,6 +4,7 @@ import {
   ApiClientError,
   type ConversationWithTitle,
   type KiglyApiClient,
+  type NotificationTargetsResponse,
 } from "../lib/api.ts";
 
 export interface SharePanelProps {
@@ -11,9 +12,19 @@ export interface SharePanelProps {
   onShared?: () => void;
 }
 
+function formatDeviceOptionLabel(label: string, platform: string, isOnline: boolean): string {
+  const kind = platform === "android" ? "Phone" : platform === "windows" ? "Laptop / PC" : "Web";
+  return `${label} (${kind}${isOnline ? " · Online" : ""})`;
+}
+
 export function SharePanel({ api, onShared }: SharePanelProps): React.ReactElement {
   const [conversations, setConversations] = useState<ConversationWithTitle[]>([]);
-  const [selectedConvId, setSelectedConvId] = useState("");
+  const [targets, setTargets] = useState<NotificationTargetsResponse>({
+    devices: [],
+    pushTargets: [],
+    contacts: [],
+  });
+  const [selectedTarget, setSelectedTarget] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [caption, setCaption] = useState("");
@@ -22,19 +33,36 @@ export function SharePanel({ api, onShared }: SharePanelProps): React.ReactEleme
   const [notice, setNotice] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  const localEndpoint = api.getLocalPushEndpoint();
+  const otherDevices = targets.devices.filter((d) => !d.isSelfDevice);
+  const otherPushTargets = targets.pushTargets.filter((p) => p.endpoint !== localEndpoint);
+  const peerConversations = conversations.filter((c) => !c.isSelfConversation);
+
   useEffect(() => {
-    api
-      .listConversations()
-      .then((res) => {
-        setConversations(res.conversations);
-        if (res.conversations[0]) {
-          setSelectedConvId(res.conversations[0].id);
+    Promise.all([
+      api.listConversations(),
+      api.listNotificationTargets().catch(() => ({ devices: [], pushTargets: [], contacts: [] })),
+    ])
+      .then(([convRes, targetRes]) => {
+        setConversations(convRes.conversations);
+        setTargets(targetRes);
+        const firstOtherDevice = targetRes.devices.find((d) => !d.isSelfDevice);
+        const firstOtherPush = targetRes.pushTargets.find((p) => p.endpoint !== localEndpoint);
+        const firstPeerConv = convRes.conversations.find((c) => !c.isSelfConversation);
+        if (firstOtherDevice) {
+          setSelectedTarget(`device:${firstOtherDevice.id}`);
+        } else if (firstOtherPush) {
+          setSelectedTarget(`push:${firstOtherPush.id}`);
+        } else if (firstPeerConv) {
+          setSelectedTarget(`conv:${firstPeerConv.id}`);
+        } else if (convRes.conversations.some((c) => c.isSelfConversation)) {
+          setSelectedTarget("self-all");
         }
       })
       .catch((err) => {
         setError(err instanceof ApiClientError ? err.message : "Could not load recipients.");
       });
-  }, [api]);
+  }, [api, localEndpoint]);
 
   useEffect(() => {
     return () => {
@@ -66,16 +94,37 @@ export function SharePanel({ api, onShared }: SharePanelProps): React.ReactEleme
 
   async function handleSendImage(e: React.FormEvent): Promise<void> {
     e.preventDefault();
-    if (!file || !selectedConvId) return;
+    if (!file || !selectedTarget) return;
     setError(null);
     setNotice(null);
     const controller = new AbortController();
     abortRef.current = controller;
 
     try {
+      let conversationId = "";
+      let targetDeviceId: string | undefined;
+      let targetSubscriptionId: string | undefined;
+
+      if (selectedTarget.startsWith("conv:")) {
+        conversationId = selectedTarget.slice("conv:".length);
+      } else {
+        const selfConv = conversations.find((c) => c.isSelfConversation);
+        if (selfConv) {
+          conversationId = selfConv.id;
+        } else {
+          const created = await api.createConversation();
+          conversationId = created.conversation.id;
+        }
+        if (selectedTarget.startsWith("device:")) {
+          targetDeviceId = selectedTarget.slice("device:".length);
+        } else if (selectedTarget.startsWith("push:")) {
+          targetSubscriptionId = selectedTarget.slice("push:".length);
+        }
+      }
+
       setProgressText("Requesting upload authorization...");
       const auth = await api.requestUploadAuthorisation({
-        conversationId: selectedConvId,
+        conversationId,
         fileName: file.name,
         mimeType: file.type,
         fileSize: file.size,
@@ -94,6 +143,8 @@ export function SharePanel({ api, onShared }: SharePanelProps): React.ReactEleme
         attachmentId: auth.attachmentId,
         clientMessageId,
         ...(caption.trim() ? { caption: caption.trim() } : {}),
+        ...(targetDeviceId ? { targetDeviceId } : {}),
+        ...(targetSubscriptionId ? { targetSubscriptionId } : {}),
       });
 
       setProgressText(null);
@@ -132,19 +183,30 @@ export function SharePanel({ api, onShared }: SharePanelProps): React.ReactEleme
 
       <form onSubmit={handleSendImage}>
         <label className="kigly-field">
-          <span>Recipient / Conversation</span>
+          <span>Recipient / Device</span>
           <select
             className="kigly-input"
-            value={selectedConvId}
-            onChange={(e) => setSelectedConvId(e.target.value)}
+            value={selectedTarget}
+            onChange={(e) => setSelectedTarget(e.target.value)}
             required
           >
-            <option value="">Select conversation...</option>
-            {conversations.map((c) => (
-              <option key={c.id} value={c.id}>
+            <option value="">Select connected device or contact...</option>
+            {otherDevices.map((d) => (
+              <option key={d.key} value={d.key}>
+                {formatDeviceOptionLabel(d.label, d.platform, d.isOnline)}
+              </option>
+            ))}
+            {otherPushTargets.map((p) => (
+              <option key={p.key} value={p.key}>
+                {p.label} (Web Push)
+              </option>
+            ))}
+            {peerConversations.map((c) => (
+              <option key={c.id} value={`conv:${c.id}`}>
                 {c.displayTitle}
               </option>
             ))}
+            <option value="self-all">My Devices (all other connected devices)</option>
           </select>
         </label>
 
@@ -191,7 +253,7 @@ export function SharePanel({ api, onShared }: SharePanelProps): React.ReactEleme
           </div>
         )}
 
-        <button className="kigly-btn" type="submit" disabled={!file || !selectedConvId || Boolean(progressText)}>
+        <button className="kigly-btn" type="submit" disabled={!file || !selectedTarget || Boolean(progressText)}>
           Send Image
         </button>
       </form>

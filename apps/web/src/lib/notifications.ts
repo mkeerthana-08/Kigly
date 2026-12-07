@@ -50,6 +50,32 @@ async function getReadyRegistration(timeoutMs = 1500): Promise<ServiceWorkerRegi
   }
 }
 
+export function getFriendlyDeviceLabel(): string {
+  if (typeof navigator === "undefined") return "Web Browser";
+  const ua = navigator.userAgent;
+  const os = /Android/i.test(ua)
+    ? "Android Phone"
+    : /iPhone/i.test(ua)
+      ? "iPhone"
+      : /iPad/i.test(ua)
+        ? "iPad"
+        : /Windows/i.test(ua)
+          ? "Windows PC"
+          : /Macintosh|Mac OS/i.test(ua)
+            ? "Mac"
+            : "Web Device";
+  const browser = /Edg\//i.test(ua)
+    ? "Edge"
+    : /Chrome\//i.test(ua) && !/Edg\//i.test(ua)
+      ? "Chrome"
+      : /Firefox\//i.test(ua)
+        ? "Firefox"
+        : /Safari\//i.test(ua)
+          ? "Safari"
+          : "App";
+  return `${os} (${browser})`;
+}
+
 export async function subscribeDeviceToWebPush(
   api: KiglyApiClient,
 ): Promise<{ ok: boolean; subscriptionCount: number; reason?: string }> {
@@ -81,8 +107,10 @@ export async function subscribeDeviceToWebPush(
     if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
       return { ok: false, subscriptionCount: vapid.subscriptionCount, reason: "Browser did not return push keys." };
     }
+    api.setLocalPushEndpoint(json.endpoint);
     const saved = await api.subscribeWebPush({
       endpoint: json.endpoint,
+      deviceLabel: getFriendlyDeviceLabel(),
       keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
     });
     return { ok: true, subscriptionCount: saved.subscriptionCount };

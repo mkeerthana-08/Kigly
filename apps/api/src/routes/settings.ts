@@ -133,6 +133,13 @@ export async function recordNotificationForMessage(
   return { item, soundEnabled: pref.soundEnabled };
 }
 
+export interface EmitNotificationOptions {
+  excludeEndpoint?: string | undefined;
+  senderTabId?: string | undefined;
+  targetDeviceId?: string | undefined;
+  targetSubscriptionId?: string | undefined;
+}
+
 export async function recordAndEmitNotification(
   hub: RealtimeHub,
   store: KiglyStore,
@@ -141,6 +148,7 @@ export async function recordAndEmitNotification(
   senderDeviceId: string | null,
   msg: StoredMessage,
   nowMs: number,
+  opts?: EmitNotificationOptions,
 ): Promise<StoredNotificationHistory> {
   const { item, soundEnabled } = await recordNotificationForMessage(
     store,
@@ -150,20 +158,38 @@ export async function recordAndEmitNotification(
     nowMs,
   );
   if (!item.suppressedByPolicy) {
-    hub.emitToUser(recipientUserId, SOCKET_EVENTS.notificationAlert, {
+    const payload = {
       notification: item,
       clientMessageId: msg.clientMessageId,
       soundEnabled,
       senderUserId,
       senderDeviceId,
+      senderTabId: opts?.senderTabId ?? null,
+      targetDeviceId: opts?.targetDeviceId ?? null,
+      targetSubscriptionId: opts?.targetSubscriptionId ?? null,
       isTest: false,
-    });
-    void sendWebPushToUser(store, recipientUserId, {
-      title: item.title,
-      body: item.body,
-      tag: item.messageId ?? item.id,
-      url: "/",
-    });
+    };
+    if (opts?.targetDeviceId) {
+      hub.emitToDevice(opts.targetDeviceId, SOCKET_EVENTS.notificationAlert, payload);
+    } else {
+      hub.emitToUser(recipientUserId, SOCKET_EVENTS.notificationAlert, payload);
+    }
+    void sendWebPushToUser(
+      store,
+      recipientUserId,
+      {
+        title: item.title,
+        body: item.body,
+        tag: item.messageId ?? item.id,
+        url: "/",
+      },
+      undefined,
+      {
+        excludeEndpoint: opts?.excludeEndpoint,
+        targetDeviceId: opts?.targetDeviceId,
+        targetSubscriptionId: opts?.targetSubscriptionId,
+      },
+    );
   }
   return item;
 }
@@ -176,11 +202,15 @@ export async function handleGetNotificationSettings(
 ): Promise<void> {
   const nowMs = (deps.now ?? Date.now)();
   const { user, deviceId } = requireAuth(req, deps.config, deps.store, nowMs);
-  const requestedDeviceId = url.searchParams.get("deviceId") ?? deviceId;
+  const explicitDeviceId = url.searchParams.get("deviceId");
+  let requestedDeviceId = explicitDeviceId ?? deviceId;
   if (requestedDeviceId) {
     const dev = deps.store.findDeviceById(requestedDeviceId);
     if (!dev || dev.userId !== user.id) {
-      throw new HttpError(404, "DEVICE_NOT_FOUND", "Device not found.");
+      if (explicitDeviceId) {
+        throw new HttpError(404, "DEVICE_NOT_FOUND", "Device not found.");
+      }
+      requestedDeviceId = null;
     }
   }
   const nowIso = new Date(nowMs).toISOString();
@@ -382,6 +412,30 @@ export async function handleSendCustomNotification(
       ? body.recipientUserId.trim()
       : user.id;
 
+  const targetDeviceId =
+    typeof body.targetDeviceId === "string" && body.targetDeviceId.trim().length > 0
+      ? body.targetDeviceId.trim()
+      : undefined;
+  const targetSubscriptionId =
+    typeof body.targetSubscriptionId === "string" && body.targetSubscriptionId.trim().length > 0
+      ? body.targetSubscriptionId.trim()
+      : undefined;
+  const excludeEndpoint =
+    typeof body.excludeEndpoint === "string" && body.excludeEndpoint.trim().length > 0
+      ? body.excludeEndpoint.trim()
+      : undefined;
+  const senderTabId =
+    typeof body.senderTabId === "string" && body.senderTabId.trim().length > 0
+      ? body.senderTabId.trim()
+      : undefined;
+
+  if (targetDeviceId) {
+    const dev = deps.store.findDeviceById(targetDeviceId);
+    if (!dev || dev.userId !== targetUserId || dev.deviceStatus !== "active") {
+      throw new HttpError(404, "DEVICE_NOT_FOUND", "Target device not found.");
+    }
+  }
+
   if (targetUserId !== user.id) {
     const recipient = deps.store.findUserById(targetUserId);
     if (!recipient) {
@@ -398,7 +452,7 @@ export async function handleSendCustomNotification(
   }
 
   const nowIso = new Date(nowMs).toISOString();
-  const pref = resolveEffectiveNotificationPref(deps.store, targetUserId, null, nowIso);
+  const pref = resolveEffectiveNotificationPref(deps.store, targetUserId, targetDeviceId ?? null, nowIso);
   const muted = targetUserId !== user.id && pref.mutedContactUserIds.includes(user.id);
   const quiet = isInQuietHours(pref.quietHours, nowMs);
   const suppressedByPolicy = !pref.enabled || !pref.messageAlertsEnabled || muted || quiet;
@@ -426,19 +480,37 @@ export async function handleSendCustomNotification(
 
   let webPushCount = 0;
   if (!suppressedByPolicy) {
-    deps.hub.emitToUser(targetUserId, SOCKET_EVENTS.notificationAlert, {
+    const payload = {
       notification: item,
       soundEnabled: pref.soundEnabled,
       senderUserId: user.id,
       senderDeviceId: deviceId,
-      isTest: targetUserId === user.id,
-    });
-    webPushCount = await sendWebPushToUser(deps.store, targetUserId, {
-      title: item.title,
-      body: item.body,
-      tag: item.id,
-      url: "/",
-    });
+      senderTabId: senderTabId ?? null,
+      targetDeviceId: targetDeviceId ?? null,
+      targetSubscriptionId: targetSubscriptionId ?? null,
+      isTest: false,
+    };
+    if (targetDeviceId) {
+      deps.hub.emitToDevice(targetDeviceId, SOCKET_EVENTS.notificationAlert, payload);
+    } else {
+      deps.hub.emitToUser(targetUserId, SOCKET_EVENTS.notificationAlert, payload);
+    }
+    webPushCount = await sendWebPushToUser(
+      deps.store,
+      targetUserId,
+      {
+        title: item.title,
+        body: item.body,
+        tag: item.id,
+        url: "/",
+      },
+      undefined,
+      {
+        excludeEndpoint,
+        targetDeviceId,
+        targetSubscriptionId,
+      },
+    );
   }
 
   sendJson(res, 200, {
@@ -446,6 +518,61 @@ export async function handleSendCustomNotification(
     suppressedByPolicy,
     webPushCount,
     notification: item,
+  });
+}
+
+export async function handleListNotificationTargets(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: SettingsRouteDeps,
+): Promise<void> {
+  const nowMs = (deps.now ?? Date.now)();
+  const { user, deviceId } = requireAuth(req, deps.config, deps.store, nowMs);
+
+  const devices = deps.store
+    .listUserDevices(user.id)
+    .filter((d) => d.deviceStatus === "active")
+    .map((d) => ({
+      key: `device:${d.id}`,
+      kind: "device" as const,
+      id: d.id,
+      label: d.deviceName,
+      platform: d.platform,
+      isOnline: deps.hub.isDeviceOnline(d.id),
+      isSelfDevice: d.id === deviceId,
+    }));
+
+  const pairedDeviceIds = new Set(devices.map((d) => d.id));
+  const pushTargets = deps.store
+    .listWebPushSubscriptions(user.id)
+    .filter((s) => !s.deviceId || !pairedDeviceIds.has(s.deviceId))
+    .map((s) => ({
+      key: `push:${s.id}`,
+      kind: "push" as const,
+      id: s.id,
+      label: s.deviceLabel || "Subscribed Browser / PWA",
+      endpoint: s.endpoint,
+    }));
+
+  const contacts = deps.store
+    .listUserContacts(user.id)
+    .filter((c) => c.status === "accepted")
+    .map((c) => {
+      const peerId = c.requesterUserId === user.id ? c.recipientUserId : c.requesterUserId;
+      const peer = deps.store.findUserById(peerId);
+      const label = c.nicknamesByUserId[user.id] ?? peer?.displayName ?? "Contact";
+      return {
+        key: `contact:${peerId}`,
+        kind: "contact" as const,
+        id: peerId,
+        label,
+      };
+    });
+
+  sendJson(res, 200, {
+    devices,
+    pushTargets,
+    contacts,
   });
 }
 
@@ -494,11 +621,17 @@ export async function handleSubscribeWebPush(
     throw new HttpError(400, "INVALID_PUSH_SUBSCRIPTION", "Invalid Web Push encryption keys.");
   }
 
+  const deviceLabel =
+    typeof body.deviceLabel === "string" && body.deviceLabel.trim().length > 0
+      ? body.deviceLabel.trim().slice(0, 64)
+      : undefined;
+
   const nowIso = new Date(nowMs).toISOString();
   await deps.store.saveWebPushSubscription({
     id: generateId(),
     userId: user.id,
     deviceId,
+    ...(deviceLabel ? { deviceLabel } : {}),
     endpoint,
     p256dh,
     auth,

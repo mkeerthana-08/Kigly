@@ -345,3 +345,18 @@ Created per `code-like-pro` Section 7a during the full codebase audit and Phase 
   Click `Enable pop-ups` -> subscribes browser `PushManager` via VAPID key -> `/api/push/subscribe` stores endpoint -> any message/image/custom notification checks DND/Quiet Hours -> emits WS `notification:alert` + sends encrypted Web Push -> device OS shows popup even when backgrounded.
 → Logic & syntax explained:
   • Pure Node `node:crypto` ECDH + HKDF-SHA256 + AES-128-GCM + ES256 VAPID requires zero external npm dependencies and works directly on Render and local Node 24.
+
+
+### `apps/api/src/lib/web-push.ts`, `apps/api/src/store/store.ts`, `apps/api/src/routes/{settings.ts,messages.ts,attachments.ts}`, `apps/api/src/app.ts`, `apps/web/src/lib/{api.ts,notifications.ts}`, `apps/web/src/pages/{DashboardShell.tsx,ChatsPanel.tsx,SharePanel.tsx,NotificationsPanel.tsx}` & `apps/api/test/notifications-and-privacy.test.ts`  [modified — 2026-12-07]
+→ Purpose: Route notifications and image/message alerts strictly to the chosen recipient device by name, exclude the sending device/tab from receiving self-notifications, move Send Notification from Notifications into Chats, and fix the stale-device `"Could not load notifications."` error.
+→ What I did:
+  - Added `deviceLabel` on Web Push subscriptions (`store.ts`, `settings.ts`, `notifications.ts` via `getFriendlyDeviceLabel()`), `GET /api/notifications/targets` (`handleListNotificationTargets`) returning named paired devices, push subscriptions, and accepted contacts, and `WebPushTargetFilter` / `EmitNotificationOptions` (`excludeEndpoint`, `senderTabId`, `targetDeviceId`, `targetSubscriptionId`) across `web-push.ts`, `settings.ts`, `messages.ts`, and `attachments.ts`.
+  - Fixed `handleGetNotificationSettings` so an implicit stale `deviceId` in a JWT falls back cleanly to global preferences (instead of returning `404 DEVICE_NOT_FOUND`), and cleared error banners at the top of `NotificationsPanel.tsx`'s `loadAll()`.
+  - Updated `KiglyApiClient` (`api.ts`) with per-tab `tabId`, `localPushEndpoint`, and `recentlySentNotificationIds` tracking, and updated `DashboardShell.tsx` to suppress toast/OS pop-ups on the sending tab or non-target devices.
+  - Moved the **Send Notification** card from `NotificationsPanel.tsx` into `ChatsPanel.tsx` (with device-by-name / contact selection and quick per-message `"Notify device"` selector in `My Devices` + collapsible `Contacts & Invites`), and updated `SharePanel.tsx` so **Share a Private Image** lists connected devices by name alongside contacts.
+→ Packages/imports used: React, `@kigly/shared`, Node `node:test`.
+→ Connected to / integrated with: `ChatsPanel.tsx` & `SharePanel.tsx` -> `/api/notifications/targets` -> `/api/notifications/send`, `/api/messages`, `/api/attachments/complete`.
+→ Flow:
+  Choose recipient device by name -> client attaches `targetDeviceId`/`targetSubscriptionId`, `senderTabId`, and `excludeEndpoint` -> API routes WS + Web Push strictly to the target recipient -> sender sees no self-popup.
+→ Logic & syntax explained:
+  • Excluding `excludeEndpoint` at Web Push dispatch and checking `senderTabId` / `recentlySentNotificationIds` / `targetDeviceId` on WebSocket and catch-up sync guarantees sender devices never pop up their own outgoing alerts.
