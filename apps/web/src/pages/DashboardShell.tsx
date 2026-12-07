@@ -9,6 +9,7 @@ import {
 } from "../../../../packages/shared/src/index.ts";
 import { KiglyLogo } from "../components/KiglyLogo.tsx";
 import { ApiClientError, type AuditActivityItem, type KiglyApiClient } from "../lib/api.ts";
+import { useInstallApp } from "../lib/install.ts";
 import {
   getBrowserNotificationPermission,
   playNotificationChime,
@@ -57,6 +58,13 @@ export function DashboardShell({
     getBrowserNotificationPermission,
   );
   const [dismissedPrompt, setDismissedPrompt] = useState(false);
+  const {
+    installed,
+    isIos,
+    showManualHelp,
+    setShowManualHelp,
+    installApp,
+  } = useInstallApp();
   const seenAlertIdsRef = useRef<Set<string>>(new Set());
   const historyPrimedRef = useRef(false);
   const soundEnabledRef = useRef(true);
@@ -321,11 +329,11 @@ export function DashboardShell({
   return (
     <div className="kigly-shell">
       <aside className="kigly-sidebar">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div className="kigly-sidebar-brand">
           <KiglyLogo size={36} />
-          <div>
+          <div style={{ minWidth: 0 }}>
             <strong>{APP_NAME}</strong>
-            <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+            <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", overflowWrap: "anywhere" }}>
               Signed in as <strong>@{profile.username ?? profile.displayName}</strong>
             </div>
           </div>
@@ -345,7 +353,12 @@ export function DashboardShell({
           ))}
         </nav>
 
-        <div style={{ marginTop: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
+        <div className="kigly-sidebar-actions">
+          {!installed && (
+            <button type="button" className="kigly-btn" onClick={() => void installApp()}>
+              Install App
+            </button>
+          )}
           <button type="button" className="kigly-btn kigly-btn-secondary" onClick={onToggleTheme}>
             Theme: {theme === "light" ? "Light" : "Dark"}
           </button>
@@ -360,6 +373,26 @@ export function DashboardShell({
       </aside>
 
       <main className="kigly-main">
+        {showManualHelp && !installed && (
+          <div className="kigly-card" style={{ borderColor: "var(--lavender)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+              <strong>Install KIGLY on this device</strong>
+              <button
+                type="button"
+                className="kigly-btn kigly-btn-secondary"
+                style={{ padding: "4px 10px" }}
+                onClick={() => setShowManualHelp(false)}
+              >
+                Close
+              </button>
+            </div>
+            <p style={{ margin: "8px 0 0", fontSize: "0.9rem", color: "var(--text-muted)" }}>
+              {isIos
+                ? "On iPhone/iPad Safari: tap the Share button at the bottom, then tap 'Add to Home Screen'. Open KIGLY from your Home Screen to enable mobile pop-up notifications."
+                : "In your browser menu (⋮ or ⋯), choose 'Install app' / 'Add to Home screen' to download KIGLY as a standalone app."}
+            </p>
+          </div>
+        )}
         {toasts.length > 0 && (
           <div className="kigly-toast-stack" role="status" aria-live="polite">
             {toasts.map((t) => (

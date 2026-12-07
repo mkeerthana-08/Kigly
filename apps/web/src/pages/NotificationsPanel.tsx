@@ -5,6 +5,7 @@ import type {
   NotificationPreferenceRecord,
 } from "../../../../packages/shared/src/index.ts";
 import { ApiClientError, type KiglyApiClient } from "../lib/api.ts";
+import { useInstallApp } from "../lib/install.ts";
 import {
   getBrowserNotificationPermission,
   requestBrowserNotificationPermission,
@@ -29,6 +30,7 @@ export function NotificationsPanel({
   const [permission, setPermission] = useState<BrowserNotificationState>(
     getBrowserNotificationPermission,
   );
+  const { installed, isIos, installApp } = useInstallApp();
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -118,19 +120,26 @@ export function NotificationsPanel({
           <div>
             <h2 style={{ margin: "0 0 4px" }}>Device Pop-up Alerts</h2>
             <div style={{ fontSize: "0.9rem", color: "var(--text-muted)" }}>
-              Status on this device:{" "}
+              Mode: <strong>{installed ? "Installed App" : "Web Browser"}</strong> · Alerts:{" "}
               <strong>
                 {permission === "granted"
                   ? "Enabled (OS + in-app pop-ups)"
                   : permission === "denied"
-                    ? "Blocked in browser (in-app pop-ups still show)"
+                    ? "Blocked in settings (in-app pop-ups active)"
                     : permission === "default"
-                      ? "Permission not granted yet (in-app pop-ups active)"
+                      ? isIos && !installed
+                        ? "Install to Home Screen first on iPhone/iPad"
+                        : "Permission not granted yet (in-app pop-ups active)"
                       : "In-app pop-ups active"}
               </strong>
             </div>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {!installed && (
+              <button type="button" className="kigly-btn kigly-btn-secondary" onClick={() => void installApp()}>
+                Install App
+              </button>
+            )}
             {permission === "default" && (
               <button type="button" className="kigly-btn" onClick={() => void handleEnablePopups()}>
                 Enable pop-ups

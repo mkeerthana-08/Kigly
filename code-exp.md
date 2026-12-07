@@ -316,3 +316,17 @@ Created per `code-like-pro` Section 7a during the full codebase audit and Phase 
   WS alert OR HTTP catch-up sees unread non-suppressed alert -> `seenAlertIdsRef` deduplicates -> `wasRecentlySentByTab` skips sender echo -> toast + OS/SW popup + sound chime fire once per alert on every receiving device.
 → Logic & syntax explained:
   • Initializing `seenAlertIdsRef` on login prevents old historical notifications from replaying, while `4.5s` / on-resume polling catches any alert missed while a phone browser suspended its WebSocket.
+
+
+### `apps/web/public/manifest.webmanifest`, `apps/web/public/icon-192.png`, `apps/web/public/icon-512.png`, `apps/web/public/apple-touch-icon.png`, `apps/web/public/sw.js`, `apps/web/index.html`, `apps/web/src/lib/install.ts`, `apps/api/src/lib/static-web.ts`, `apps/api/test/static-web.test.ts`, `apps/web/src/pages/AuthScreen.tsx`, `apps/web/src/pages/ChatsPanel.tsx`, `apps/web/src/pages/DashboardShell.tsx`, `apps/web/src/pages/NotificationsPanel.tsx` & `apps/web/src/styles/theme.css`  [created/modified — 2026-12-07]
+→ Purpose: Turn KIGLY into a downloadable/installable cross-platform Progressive Web App (PWA) for Android, iOS, Windows, and macOS while keeping all existing features intact and making the UI compact and responsive on mobile screens.
+→ What I did:
+  - Generated 192x192, 512x512, and 180x180 Apple Touch icons from `kigly-logo.png`, added `manifest.webmanifest` (`display: "standalone"`), added a pass-through `fetch` handler in `sw.js`, and added `.webmanifest` MIME type (`application/manifest+json`) in `apps/api/src/lib/static-web.ts` + test in `static-web.test.ts`.
+  - Added mobile/PWA meta tags in `apps/web/index.html` and created `apps/web/src/lib/install.ts` (`useInstallApp` hook handling `beforeinstallprompt`, standalone detection, and iOS Add-to-Home-Screen guide), wired into `DashboardShell.tsx` and `NotificationsPanel.tsx`.
+  - Made `@media (max-width: 780px)` layout compact and mobile-friendly in `theme.css`, `DashboardShell.tsx`, `AuthScreen.tsx`, and `ChatsPanel.tsx` (sticky top brand + actions row, horizontally scrollable nav pills, 16px mobile inputs to avoid iOS zoom, responsive chat thread & toast bounds).
+→ Packages/imports used: Web App Manifest, Service Worker API, `beforeinstallprompt`, CSS Grid & Flexbox.
+→ Connected to / integrated with: All screens of `@kigly/web` and static serving in `@kigly/api`.
+→ Flow:
+  User visits KIGLY on Phone or Desktop -> browser recognizes PWA (`manifest.webmanifest` + `sw.js`) -> user taps `Install App` (or Share -> Add to Home Screen on iOS) -> standalone KIGLY app installs cleanly and unlocks iOS/Android/Desktop app mode & notifications.
+→ Logic & syntax explained:
+  • Serving `.webmanifest` with `application/manifest+json` is mandatory when `X-Content-Type-Options: nosniff` is active so Android/iOS browsers accept the install manifest.

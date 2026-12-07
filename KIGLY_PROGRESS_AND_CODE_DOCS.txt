@@ -468,3 +468,16 @@ Cross-Device Pop-Up Notifications & DND Enforcement (2026-12-06):
   and **"Enable pop-ups"** / **"Send test pop-up"** controls in `NotificationsPanel.tsx`.
 - Added automated WebSocket + DND integration test in
   `apps/api/test/notifications-and-privacy.test.ts`.
+
+Installable PWA & Mobile-Compatible UI (2026-12-07):
+- Added `manifest.webmanifest`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`,
+  `.webmanifest` MIME support (`apps/api/src/lib/static-web.ts`), and `sw.js`
+  installable `fetch` handler so KIGLY can be downloaded/installed as a
+  standalone app on Android, iPhone/iPad (Add to Home Screen — enabling iOS
+  pop-ups), Windows, and macOS without changing any features.
+- Created `apps/web/src/lib/install.ts` (`useInstallApp`) and wired the
+  **Install App** action + iOS/browser install helper into `DashboardShell.tsx`
+  and `NotificationsPanel.tsx`.
+- Upgraded mobile layout (`<= 780px`) with sticky compact header, horizontal
+  scrollable nav pills, 16px mobile inputs, and mobile chat thread sizing in
+  `theme.css`, `AuthScreen.tsx`, `ChatsPanel.tsx`, and `DashboardShell.tsx`.

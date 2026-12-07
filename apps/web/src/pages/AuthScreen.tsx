@@ -84,7 +84,7 @@ export function AuthScreen({
   }
 
   return (
-    <main style={{ maxWidth: 460, margin: "56px auto", padding: "0 16px" }}>
+    <main className="kigly-auth-wrap">
       <div className="kigly-card">
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
           <KiglyLogo size={44} />

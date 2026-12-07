@@ -15,6 +15,7 @@ test("single-server mode serves built SPA assets, health check, and blocks trave
   const assetsDir = join(distDir, "assets");
   mkdirSync(assetsDir, { recursive: true });
   writeFileSync(join(distDir, "index.html"), "<!doctype html><html><body>KIGLY</body></html>");
+  writeFileSync(join(distDir, "manifest.webmanifest"), JSON.stringify({ name: "KIGLY" }));
   writeFileSync(join(assetsDir, "app.js"), "console.log('kigly');");
   writeFileSync(join(tempRoot, "secret.txt"), "top-secret");
 
@@ -35,6 +36,10 @@ test("single-server mode serves built SPA assets, health check, and blocks trave
     assert.equal(homeRes.status, 200);
     assert.match(homeRes.headers.get("content-type") ?? "", /text\/html/);
     assert.match(await homeRes.text(), /KIGLY/);
+
+    const manifestRes = await fetch(`${baseUrl}/manifest.webmanifest`);
+    assert.equal(manifestRes.status, 200);
+    assert.match(manifestRes.headers.get("content-type") ?? "", /application\/manifest\+json/);
 
     const assetRes = await fetch(`${baseUrl}/assets/app.js`);
     assert.equal(assetRes.status, 200);

@@ -253,7 +253,7 @@ export function ChatsPanel({
         </div>
       </div>
 
-      <div className="kigly-card" style={{ display: "flex", flexDirection: "column", minHeight: 460 }}>
+      <div className="kigly-card kigly-chat-thread">
         {error && <div role="alert" className="kigly-banner kigly-banner-error">{error}</div>}
 
         <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
