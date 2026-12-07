@@ -633,9 +633,47 @@ export class KiglyApiClient {
   sendTestNotification(): Promise<{
     sent: boolean;
     suppressedByPolicy: boolean;
+    webPushCount?: number;
     notification: NotificationHistoryItem;
   }> {
     return this.rawRequest("/api/notifications/test", { method: "POST", body: "{}" });
+  }
+
+  sendCustomNotification(input: {
+    recipientUserId?: string;
+    title?: string;
+    message: string;
+  }): Promise<{
+    sent: boolean;
+    suppressedByPolicy: boolean;
+    webPushCount?: number;
+    notification: NotificationHistoryItem;
+  }> {
+    return this.rawRequest("/api/notifications/send", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  getVapidPublicKey(): Promise<{ publicKey: string; subscriptionCount: number }> {
+    return this.rawRequest("/api/push/vapid-public-key", { method: "GET" });
+  }
+
+  subscribeWebPush(sub: {
+    endpoint: string;
+    keys: { p256dh: string; auth: string };
+  }): Promise<{ subscribed: boolean; subscriptionCount: number }> {
+    return this.rawRequest("/api/push/subscribe", {
+      method: "POST",
+      body: JSON.stringify(sub),
+    });
+  }
+
+  unsubscribeWebPush(endpoint: string): Promise<{ subscribed: boolean; subscriptionCount: number }> {
+    return this.rawRequest("/api/push/subscribe", {
+      method: "DELETE",
+      body: JSON.stringify({ endpoint }),
+    });
   }
 
   updateAccountPreferences(patch: {

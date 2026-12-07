@@ -1,3 +1,5 @@
+import type { KiglyApiClient } from "./api.ts";
+
 export type BrowserNotificationState = NotificationPermission | "unsupported";
 
 export function getBrowserNotificationPermission(): BrowserNotificationState {
@@ -18,6 +20,81 @@ export async function requestBrowserNotificationPermission(): Promise<BrowserNot
   }
 }
 
+function base64UrlToUint8Array(base64Url: string): Uint8Array {
+  const padding = "=".repeat((4 - (base64Url.length % 4)) % 4);
+  const base64 = (base64Url + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    out[i] = raw.charCodeAt(i);
+  }
+  return out;
+}
+
+async function getReadyRegistration(timeoutMs = 1500): Promise<ServiceWorkerRegistration | null> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+    return null;
+  }
+  try {
+    const existing = await navigator.serviceWorker.getRegistration();
+    if (existing?.active) return existing;
+    const ready = await Promise.race<ServiceWorkerRegistration | null>([
+      navigator.serviceWorker.ready,
+      new Promise<ServiceWorkerRegistration | null>((resolve) =>
+        setTimeout(() => resolve(existing ?? null), timeoutMs),
+      ),
+    ]);
+    return ready;
+  } catch {
+    return null;
+  }
+}
+
+export async function subscribeDeviceToWebPush(
+  api: KiglyApiClient,
+): Promise<{ ok: boolean; subscriptionCount: number; reason?: string }> {
+  if (typeof window === "undefined" || !("Notification" in window)) {
+    return { ok: false, subscriptionCount: 0, reason: "Notifications not supported in this browser." };
+  }
+  if (Notification.permission !== "granted") {
+    return { ok: false, subscriptionCount: 0, reason: "Notification permission not granted yet." };
+  }
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+    return { ok: false, subscriptionCount: 0, reason: "Background Web Push unsupported here (in-app pop-ups active)." };
+  }
+
+  try {
+    const reg = await getReadyRegistration(4000);
+    if (!reg || !reg.pushManager) {
+      return { ok: false, subscriptionCount: 0, reason: "Service Worker not active yet." };
+    }
+    const vapid = await api.getVapidPublicKey();
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const appServerKey = base64UrlToUint8Array(vapid.publicKey);
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appServerKey.buffer as ArrayBuffer,
+      });
+    }
+    const json = sub.toJSON();
+    if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
+      return { ok: false, subscriptionCount: vapid.subscriptionCount, reason: "Browser did not return push keys." };
+    }
+    const saved = await api.subscribeWebPush({
+      endpoint: json.endpoint,
+      keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+    });
+    return { ok: true, subscriptionCount: saved.subscriptionCount };
+  } catch (err) {
+    return {
+      ok: false,
+      subscriptionCount: 0,
+      reason: err instanceof Error ? err.message : "Could not subscribe device for background push.",
+    };
+  }
+}
+
 export async function showDevicePopupNotification(options: {
   title: string;
   body: string;
@@ -33,21 +110,18 @@ export async function showDevicePopupNotification(options: {
 
   const notifOptions: NotificationOptions = {
     body: options.body,
-    icon: "/kigly-logo.png",
-    badge: "/kigly-logo.png",
+    icon: "/icon-192.png",
+    badge: "/icon-192.png",
     tag: options.tag ?? "kigly-alert",
   };
 
-  // Prefer Service Worker registration so Android browsers can display OS pop-ups reliably.
-  if ("serviceWorker" in navigator) {
+  const reg = await getReadyRegistration(1200);
+  if (reg && typeof reg.showNotification === "function") {
     try {
-      const reg = await navigator.serviceWorker.getRegistration();
-      if (reg && typeof reg.showNotification === "function") {
-        await reg.showNotification(options.title, notifOptions);
-        return true;
-      }
+      await reg.showNotification(options.title, notifOptions);
+      return true;
     } catch {
-      // Fall through to standard Notification constructor on desktop browsers.
+      // Fall through to standard Notification constructor
     }
   }
 

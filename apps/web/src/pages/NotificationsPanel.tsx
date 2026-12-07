@@ -9,6 +9,7 @@ import { useInstallApp } from "../lib/install.ts";
 import {
   getBrowserNotificationPermission,
   requestBrowserNotificationPermission,
+  subscribeDeviceToWebPush,
   unlockNotificationAudio,
   type BrowserNotificationState,
 } from "../lib/notifications.ts";
@@ -32,19 +33,27 @@ export function NotificationsPanel({
   );
   const { installed, isIos, installApp } = useInstallApp();
   const [testing, setTesting] = useState(false);
+  const [sendingCustom, setSendingCustom] = useState(false);
+  const [customTarget, setCustomTarget] = useState<string>("self");
+  const [customTitle, setCustomTitle] = useState("");
+  const [customMessage, setCustomMessage] = useState("");
+  const [pushCount, setPushCount] = useState<number | null>(null);
+  const [pushNote, setPushNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     try {
-      const [sRes, hRes, cRes] = await Promise.all([
+      const [sRes, hRes, cRes, pushRes] = await Promise.all([
         api.getNotificationSettings(),
         api.listNotificationHistory(),
         api.listContacts(),
+        api.getVapidPublicKey().catch(() => null),
       ]);
       setSettings(sRes.settings);
       setHistory(hRes.notifications);
       setContacts(cRes.contacts.filter((c) => c.status === "accepted"));
+      if (pushRes) setPushCount(pushRes.subscriptionCount);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not load notifications.");
     }
@@ -80,11 +89,21 @@ export function NotificationsPanel({
 
   async function handleEnablePopups(): Promise<void> {
     unlockNotificationAudio();
+    setError(null);
+    setNotice(null);
     const nextPerm = await requestBrowserNotificationPermission();
     setPermission(nextPerm);
     onPermissionChange?.(nextPerm);
     if (nextPerm === "granted") {
-      setNotice("Device pop-ups enabled for this browser.");
+      const pushRes = await subscribeDeviceToWebPush(api);
+      if (pushRes.ok) {
+        setPushCount(pushRes.subscriptionCount);
+        setPushNote(null);
+        setNotice("Device pop-ups and background Web Push enabled on this device.");
+      } else {
+        setPushNote(pushRes.reason ?? null);
+        setNotice("Browser pop-ups enabled on this device.");
+      }
     } else if (nextPerm === "denied") {
       setError("Browser blocked pop-ups. Allow notifications in site settings.");
     }
@@ -100,13 +119,44 @@ export function NotificationsPanel({
       if (res.suppressedByPolicy) {
         setNotice("DND / Quiet Hours is active — test alert logged quietly in Notification History.");
       } else {
-        setNotice("Test pop-up sent to all your active devices.");
+        setNotice(
+          `Test pop-up sent to active devices${res.webPushCount ? ` + ${res.webPushCount} background push device(s)` : ""}.`,
+        );
       }
       await loadAll();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not send test pop-up.");
     } finally {
       setTesting(false);
+    }
+  }
+
+  async function handleSendCustom(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!customMessage.trim()) return;
+    unlockNotificationAudio();
+    setError(null);
+    setNotice(null);
+    setSendingCustom(true);
+    try {
+      const res = await api.sendCustomNotification({
+        ...(customTarget !== "self" ? { recipientUserId: customTarget } : {}),
+        ...(customTitle.trim() ? { title: customTitle.trim() } : {}),
+        message: customMessage.trim(),
+      });
+      setCustomMessage("");
+      if (res.suppressedByPolicy) {
+        setNotice("Recipient DND / Quiet Hours or mute is active — delivered quietly to history.");
+      } else {
+        setNotice(
+          `Notification sent across devices${res.webPushCount ? ` (${res.webPushCount} background push delivered)` : ""}!`,
+        );
+      }
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not send notification.");
+    } finally {
+      setSendingCustom(false);
     }
   }
 
@@ -132,7 +182,17 @@ export function NotificationsPanel({
                         : "Permission not granted yet (in-app pop-ups active)"
                       : "In-app pop-ups active"}
               </strong>
+              {pushCount !== null && (
+                <>
+                  {" · "}Background Web Push: <strong>{pushCount} device(s) subscribed</strong>
+                </>
+              )}
             </div>
+            {pushNote && (
+              <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginTop: 4 }}>
+                {pushNote}
+              </div>
+            )}
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {!installed && (
@@ -155,6 +215,54 @@ export function NotificationsPanel({
             </button>
           </div>
         </div>
+      </div>
+
+      <div className="kigly-card">
+        <h2 style={{ marginTop: 0 }}>Send Notification Across Devices</h2>
+        <p style={{ color: "var(--text-muted)", marginTop: 0, fontSize: "0.9rem" }}>
+          Send an alert directly to all of your devices (or an accepted contact). Respects DND / Quiet Hours.
+        </p>
+        <form onSubmit={handleSendCustom}>
+          <label className="kigly-field">
+            <span>Send to</span>
+            <select
+              className="kigly-input"
+              value={customTarget}
+              onChange={(e) => setCustomTarget(e.target.value)}
+            >
+              <option value="self">All my connected devices</option>
+              {contacts.map((c) => (
+                <option key={c.id} value={c.peerUserId}>
+                  {c.nickname ?? c.peerDisplayName}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="kigly-field">
+            <span>Title (optional)</span>
+            <input
+              className="kigly-input"
+              placeholder="KIGLY"
+              value={customTitle}
+              onChange={(e) => setCustomTitle(e.target.value)}
+              maxLength={60}
+            />
+          </label>
+          <label className="kigly-field">
+            <span>Notification message</span>
+            <input
+              className="kigly-input"
+              placeholder="Write a notification to send..."
+              value={customMessage}
+              onChange={(e) => setCustomMessage(e.target.value)}
+              maxLength={160}
+              required
+            />
+          </label>
+          <button type="submit" className="kigly-btn" disabled={sendingCustom}>
+            {sendingCustom ? "Sending..." : "Send notification"}
+          </button>
+        </form>
       </div>
 
       {settings && (

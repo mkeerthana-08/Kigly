@@ -72,9 +72,13 @@ import {
 } from "./routes/pairing.ts";
 import {
   handleGetNotificationSettings,
+  handleGetVapidPublicKey,
   handleListNotificationHistory,
   handleMarkAllNotificationsRead,
+  handleSendCustomNotification,
   handleSendTestNotification,
+  handleSubscribeWebPush,
+  handleUnsubscribeWebPush,
   handleUpdateNotificationSettings,
 } from "./routes/settings.ts";
 import type { KiglyStore } from "./store/store.ts";
@@ -190,6 +194,18 @@ export function createAppWithHub(deps: AppDependencies): KiglyAppInstance {
           return;
         case "POST /api/notifications/test":
           await handleSendTestNotification(req, res, routeDeps);
+          return;
+        case "POST /api/notifications/send":
+          await handleSendCustomNotification(req, res, routeDeps);
+          return;
+        case "GET /api/push/vapid-public-key":
+          await handleGetVapidPublicKey(req, res, routeDeps);
+          return;
+        case "POST /api/push/subscribe":
+          await handleSubscribeWebPush(req, res, routeDeps);
+          return;
+        case "DELETE /api/push/subscribe":
+          await handleUnsubscribeWebPush(req, res, routeDeps);
           return;
         case "POST /api/pairing/create":
           await handleCreatePairing(req, res, routeDeps);

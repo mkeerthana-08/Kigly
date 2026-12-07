@@ -15,6 +15,7 @@ import {
   playNotificationChime,
   requestBrowserNotificationPermission,
   showDevicePopupNotification,
+  subscribeDeviceToWebPush,
   unlockNotificationAudio,
   type BrowserNotificationState,
 } from "../lib/notifications.ts";
@@ -150,7 +151,11 @@ export function DashboardShell({
           .filter((item) => !item.readAt && !seenAlertIdsRef.current.has(item.id))
           .reverse();
         for (const item of unseen) {
-          triggerAlert(item, soundEnabledRef.current, item.conversationId === "test");
+          triggerAlert(
+            item,
+            soundEnabledRef.current,
+            item.conversationId === "test" || item.conversationId === "device-alert",
+          );
         }
       } catch {
         // ignore transient poll errors
@@ -231,6 +236,9 @@ export function DashboardShell({
     document.addEventListener("visibilitychange", handleResumeSync);
 
     void syncCatchupNotifications();
+    if (getBrowserNotificationPermission() === "granted") {
+      void subscribeDeviceToWebPush(api);
+    }
     connect();
     pollTimer = setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -253,6 +261,9 @@ export function DashboardShell({
     unlockNotificationAudio();
     const perm = await requestBrowserNotificationPermission();
     setNotifPermission(perm);
+    if (perm === "granted") {
+      void subscribeDeviceToWebPush(api);
+    }
   }
 
   useEffect(() => {

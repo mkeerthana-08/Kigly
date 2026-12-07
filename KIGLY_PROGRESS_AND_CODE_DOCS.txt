@@ -481,3 +481,15 @@ Installable PWA & Mobile-Compatible UI (2026-12-07):
 - Upgraded mobile layout (`<= 780px`) with sticky compact header, horizontal
   scrollable nav pills, 16px mobile inputs, and mobile chat thread sizing in
   `theme.css`, `AuthScreen.tsx`, `ChatsPanel.tsx`, and `DashboardShell.tsx`.
+
+Final Logo & Background W3C Web Push + Send Notification (2026-12-07):
+- Installed the final KIGLY heart logo (`512x512` transparent cutout keeping every
+  outline, gradient, and `Kigly` sparkle feature) across Web, Android, and
+  Windows Agent assets, and regenerated `icon-192.png`, `icon-512.png`, and
+  `apple-touch-icon.png`.
+- Added pure Node 24 W3C Web Push (`apps/api/src/lib/web-push.ts`, VAPID keys &
+  subscriptions in `store.ts` schema v7, `/api/push/*` routes, `sw.js` `push`
+  handler, and `subscribeDeviceToWebPush` in `notifications.ts`) so backgrounded
+  and locked mobile/desktop apps receive real OS push pop-ups unless DND is active.
+- Added `POST /api/notifications/send` and the **Send Notification Across Devices**
+  card in `NotificationsPanel.tsx`.

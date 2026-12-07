@@ -6,6 +6,7 @@ import {
 import type { ApiConfig } from "../config.ts";
 import { generateId } from "../lib/crypto.ts";
 import { HttpError, readJsonBody, sendJson } from "../lib/http.ts";
+import { ensureVapidKeys, sendWebPushToUser } from "../lib/web-push.ts";
 import { requireAuth } from "../middleware/auth.ts";
 import type { RealtimeHub } from "../realtime/ws-hub.ts";
 import type {
@@ -156,6 +157,12 @@ export async function recordAndEmitNotification(
       senderUserId,
       senderDeviceId,
       isTest: false,
+    });
+    void sendWebPushToUser(store, recipientUserId, {
+      title: item.title,
+      body: item.body,
+      tag: item.messageId ?? item.id,
+      url: "/",
     });
   }
   return item;
@@ -331,6 +338,7 @@ export async function handleSendTestNotification(
   };
   await deps.store.appendNotificationHistory(item);
 
+  let webPushCount = 0;
   if (!suppressedByPolicy) {
     deps.hub.emitToUser(user.id, SOCKET_EVENTS.notificationAlert, {
       notification: item,
@@ -339,11 +347,185 @@ export async function handleSendTestNotification(
       senderDeviceId: deviceId,
       isTest: true,
     });
+    webPushCount = await sendWebPushToUser(deps.store, user.id, {
+      title: item.title,
+      body: item.body,
+      tag: item.id,
+      url: "/",
+    });
   }
 
   sendJson(res, 200, {
     sent: !suppressedByPolicy,
     suppressedByPolicy,
+    webPushCount,
     notification: item,
+  });
+}
+
+export async function handleSendCustomNotification(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: SettingsRouteDeps,
+): Promise<void> {
+  const nowMs = (deps.now ?? Date.now)();
+  const { user, deviceId } = requireAuth(req, deps.config, deps.store, nowMs);
+  const body = await readJsonBody(req);
+
+  const rawMsg = typeof body.message === "string" ? body.message.trim() : "";
+  if (rawMsg.length < 1 || rawMsg.length > 160) {
+    throw new HttpError(400, "INVALID_MESSAGE", "Notification message must be 1–160 characters.");
+  }
+
+  const targetUserId =
+    typeof body.recipientUserId === "string" && body.recipientUserId.trim().length > 0
+      ? body.recipientUserId.trim()
+      : user.id;
+
+  if (targetUserId !== user.id) {
+    const recipient = deps.store.findUserById(targetUserId);
+    if (!recipient) {
+      throw new HttpError(404, "USER_NOT_FOUND", "Recipient account not found.");
+    }
+    const conn = deps.store.findContactBetween(user.id, targetUserId);
+    if (!conn || conn.status !== "accepted") {
+      throw new HttpError(
+        403,
+        "CONTACT_REQUIRED",
+        "An accepted contact connection is required to notify this user.",
+      );
+    }
+  }
+
+  const nowIso = new Date(nowMs).toISOString();
+  const pref = resolveEffectiveNotificationPref(deps.store, targetUserId, null, nowIso);
+  const muted = targetUserId !== user.id && pref.mutedContactUserIds.includes(user.id);
+  const quiet = isInQuietHours(pref.quietHours, nowMs);
+  const suppressedByPolicy = !pref.enabled || !pref.messageAlertsEnabled || muted || quiet;
+
+  const customTitle =
+    typeof body.title === "string" && body.title.trim().length > 0
+      ? body.title.trim().slice(0, 60)
+      : targetUserId === user.id
+        ? "KIGLY"
+        : user.displayName;
+
+  const item: StoredNotificationHistory = {
+    id: generateId(),
+    userId: targetUserId,
+    category: "message",
+    title: customTitle,
+    body: pref.showPreview ? rawMsg : "New message",
+    conversationId: targetUserId === user.id ? "device-alert" : `contact:${user.id}`,
+    messageId: generateId(),
+    suppressedByPolicy,
+    readAt: null,
+    createdAt: nowIso,
+  };
+  await deps.store.appendNotificationHistory(item);
+
+  let webPushCount = 0;
+  if (!suppressedByPolicy) {
+    deps.hub.emitToUser(targetUserId, SOCKET_EVENTS.notificationAlert, {
+      notification: item,
+      soundEnabled: pref.soundEnabled,
+      senderUserId: user.id,
+      senderDeviceId: deviceId,
+      isTest: targetUserId === user.id,
+    });
+    webPushCount = await sendWebPushToUser(deps.store, targetUserId, {
+      title: item.title,
+      body: item.body,
+      tag: item.id,
+      url: "/",
+    });
+  }
+
+  sendJson(res, 200, {
+    sent: !suppressedByPolicy,
+    suppressedByPolicy,
+    webPushCount,
+    notification: item,
+  });
+}
+
+export async function handleGetVapidPublicKey(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: SettingsRouteDeps,
+): Promise<void> {
+  const nowMs = (deps.now ?? Date.now)();
+  const { user } = requireAuth(req, deps.config, deps.store, nowMs);
+  const vapid = await ensureVapidKeys(deps.store);
+  const subscriptionCount = deps.store.listWebPushSubscriptions(user.id).length;
+  sendJson(res, 200, { publicKey: vapid.publicKey, subscriptionCount });
+}
+
+export async function handleSubscribeWebPush(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: SettingsRouteDeps,
+): Promise<void> {
+  const nowMs = (deps.now ?? Date.now)();
+  const { user, deviceId } = requireAuth(req, deps.config, deps.store, nowMs);
+  const body = await readJsonBody(req);
+
+  const endpoint = typeof body.endpoint === "string" ? body.endpoint.trim() : "";
+  const keys =
+    typeof body.keys === "object" && body.keys !== null
+      ? (body.keys as Record<string, unknown>)
+      : {};
+  const p256dh = typeof keys.p256dh === "string" ? keys.p256dh.trim() : "";
+  const auth = typeof keys.auth === "string" ? keys.auth.trim() : "";
+
+  let parsedEndpoint: URL;
+  try {
+    parsedEndpoint = new URL(endpoint);
+  } catch {
+    throw new HttpError(400, "INVALID_PUSH_SUBSCRIPTION", "Valid push endpoint URL is required.");
+  }
+  if (parsedEndpoint.protocol !== "https:" && parsedEndpoint.hostname !== "127.0.0.1") {
+    throw new HttpError(400, "INVALID_PUSH_SUBSCRIPTION", "Push endpoint must use HTTPS.");
+  }
+
+  const p256dhBytes = Buffer.from(p256dh, "base64url");
+  const authBytes = Buffer.from(auth, "base64url");
+  if (p256dhBytes.length !== 65 || authBytes.length !== 16) {
+    throw new HttpError(400, "INVALID_PUSH_SUBSCRIPTION", "Invalid Web Push encryption keys.");
+  }
+
+  const nowIso = new Date(nowMs).toISOString();
+  await deps.store.saveWebPushSubscription({
+    id: generateId(),
+    userId: user.id,
+    deviceId,
+    endpoint,
+    p256dh,
+    auth,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  });
+
+  sendJson(res, 200, {
+    subscribed: true,
+    subscriptionCount: deps.store.listWebPushSubscriptions(user.id).length,
+  });
+}
+
+export async function handleUnsubscribeWebPush(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: SettingsRouteDeps,
+): Promise<void> {
+  const nowMs = (deps.now ?? Date.now)();
+  const { user } = requireAuth(req, deps.config, deps.store, nowMs);
+  const body = await readJsonBody(req);
+  const endpoint = typeof body.endpoint === "string" ? body.endpoint.trim() : "";
+  if (endpoint) {
+    await deps.store.removeWebPushSubscription(user.id, endpoint);
+  }
+  sendJson(res, 200, {
+    subscribed: false,
+    subscriptionCount: deps.store.listWebPushSubscriptions(user.id).length,
   });
 }

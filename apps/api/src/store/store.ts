@@ -129,8 +129,24 @@ export interface StoredAuditLog {
   createdAt: string;
 }
 
+export interface StoredVapidKeys {
+  publicKey: string;
+  privateKeyPem: string;
+}
+
+export interface StoredWebPushSubscription {
+  id: string;
+  userId: string;
+  deviceId: string | null;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface PersistedSnapshot {
-  schemaVersion: 6;
+  schemaVersion: 6 | 7;
   users: StoredUser[];
   devices: StoredDevice[];
   pairingSessions: StoredPairingSession[];
@@ -145,6 +161,8 @@ interface PersistedSnapshot {
   actionTokens: StoredActionToken[];
   refreshTokens: StoredRefreshToken[];
   auditLogs: StoredAuditLog[];
+  vapidKeys?: StoredVapidKeys | null;
+  webPushSubscriptions?: StoredWebPushSubscription[];
 }
 
 export function toPublicUser(u: StoredUser): UserProfile {
@@ -223,6 +241,8 @@ export class KiglyStore {
   private refreshTokens = new Map<string, StoredRefreshToken>();
   private refreshTokenHashIndex = new Map<string, string>();
   private auditLogs: StoredAuditLog[] = [];
+  private vapidKeys: StoredVapidKeys | null = null;
+  private webPushSubscriptions: StoredWebPushSubscription[] = [];
   private writeChain: Promise<void> = Promise.resolve();
   private readonly filePath: string | null;
 
@@ -245,7 +265,8 @@ export class KiglyStore {
         version !== 3 &&
         version !== 4 &&
         version !== 5 &&
-        version !== 6
+        version !== 6 &&
+        version !== 7
       ) {
         throw new Error(`Unsupported store schemaVersion: ${String(version)}`);
       }
@@ -292,6 +313,8 @@ export class KiglyStore {
         this.refreshTokenHashIndex.set(r.tokenHash, r.id);
       }
       this.auditLogs = parsed.auditLogs ?? [];
+      this.vapidKeys = parsed.vapidKeys ?? null;
+      this.webPushSubscriptions = parsed.webPushSubscriptions ?? [];
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code !== "ENOENT") {
@@ -308,7 +331,7 @@ export class KiglyStore {
     const targetPath = this.filePath;
     this.writeChain = this.writeChain.then(async () => {
       const snapshot: PersistedSnapshot = {
-        schemaVersion: 6,
+        schemaVersion: 7,
         users: Array.from(this.users.values()),
         devices: Array.from(this.devices.values()),
         pairingSessions: Array.from(this.pairingSessions.values()),
@@ -323,6 +346,8 @@ export class KiglyStore {
         actionTokens: Array.from(this.actionTokens.values()),
         refreshTokens: Array.from(this.refreshTokens.values()),
         auditLogs: this.auditLogs,
+        vapidKeys: this.vapidKeys,
+        webPushSubscriptions: this.webPushSubscriptions,
       };
       const tmpPath = `${targetPath}.${process.pid}.tmp`;
       await writeFile(tmpPath, JSON.stringify(snapshot, null, 2), "utf8");
@@ -451,6 +476,7 @@ export class KiglyStore {
       if (key.startsWith(`${userId}:`)) this.notificationPreferences.delete(key);
     }
     this.notificationHistory = this.notificationHistory.filter((n) => n.userId !== userId);
+    this.webPushSubscriptions = this.webPushSubscriptions.filter((s) => s.userId !== userId);
     this.auditLogs = this.auditLogs.filter((l) => l.userId !== userId);
     await this.flush();
   }
@@ -798,6 +824,40 @@ export class KiglyStore {
       }
     }
     if (changed) {
+      await this.flush();
+    }
+  }
+
+  // --- Web Push (VAPID) ---
+  getVapidKeys(): StoredVapidKeys | null {
+    return this.vapidKeys;
+  }
+
+  async saveVapidKeys(keys: StoredVapidKeys): Promise<void> {
+    this.vapidKeys = keys;
+    await this.flush();
+  }
+
+  listWebPushSubscriptions(userId: string): StoredWebPushSubscription[] {
+    return this.webPushSubscriptions.filter((s) => s.userId === userId);
+  }
+
+  async saveWebPushSubscription(sub: StoredWebPushSubscription): Promise<void> {
+    this.webPushSubscriptions = [
+      ...this.webPushSubscriptions.filter(
+        (s) => !(s.userId === sub.userId && s.endpoint === sub.endpoint),
+      ),
+      sub,
+    ];
+    await this.flush();
+  }
+
+  async removeWebPushSubscription(userId: string, endpoint: string): Promise<void> {
+    const next = this.webPushSubscriptions.filter(
+      (s) => !(s.userId === userId && s.endpoint === endpoint),
+    );
+    if (next.length !== this.webPushSubscriptions.length) {
+      this.webPushSubscriptions = next;
       await this.flush();
     }
   }

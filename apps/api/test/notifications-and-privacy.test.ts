@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createDecipheriv, createECDH, createVerify, hkdfSync, randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createAppWithHub } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import { createLogger } from "../src/lib/logger.ts";
+import { createVapidAuthHeader, encryptWebPushPayload, generateVapidKeys } from "../src/lib/web-push.ts";
 import { PrivateObjectStorage } from "../src/storage/object-storage.ts";
 import { KiglyStore } from "../src/store/store.ts";
 
@@ -377,6 +379,133 @@ test("real-time notification:alert fires across devices unless suppressed by DND
     assert.ok(testEv, "expected test notification:alert broadcast");
 
     ws.close();
+  } finally {
+    await srv.close();
+  }
+});
+
+test("Web Push RFC 8291 encryption, VAPID auth, /api/push/subscribe, and /api/notifications/send work end-to-end", async () => {
+  // 1. Verify RFC 8291 aes128gcm round-trip decryption & ES256 VAPID signature
+  const vapid = generateVapidKeys();
+  const uaEcdh = createECDH("prime256v1");
+  uaEcdh.generateKeys();
+  const uaPub = uaEcdh.getPublicKey();
+  const authSecret = randomBytes(16);
+
+  const encrypted = encryptWebPushPayload(
+    uaPub.toString("base64url"),
+    authSecret.toString("base64url"),
+    { title: "KIGLY", body: "Check your phone!", tag: "t1", url: "/" },
+  );
+  const salt = encrypted.subarray(0, 16);
+  const idlen = encrypted[20]!;
+  const asPub = encrypted.subarray(21, 21 + idlen);
+  const cipherAndTag = encrypted.subarray(21 + idlen);
+  const ciphertext = cipherAndTag.subarray(0, cipherAndTag.length - 16);
+  const tag = cipherAndTag.subarray(cipherAndTag.length - 16);
+
+  const shared = uaEcdh.computeSecret(asPub);
+  const ikm = Buffer.from(
+    hkdfSync(
+      "sha256",
+      shared,
+      authSecret,
+      Buffer.concat([Buffer.from("WebPush: info\0", "utf8"), uaPub, asPub]),
+      32,
+    ),
+  );
+  const cek = Buffer.from(
+    hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: aes128gcm\0", "utf8"), 16),
+  );
+  const nonce = Buffer.from(
+    hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: nonce\0", "utf8"), 12),
+  );
+  const decipher = createDecipheriv("aes-128-gcm", cek, nonce);
+  decipher.setAuthTag(tag);
+  const padded = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  assert.equal(padded[padded.length - 1], 0x02);
+  const decoded = JSON.parse(padded.subarray(0, padded.length - 1).toString("utf8"));
+  assert.equal(decoded.title, "KIGLY");
+  assert.equal(decoded.body, "Check your phone!");
+
+  const headerStr = createVapidAuthHeader("https://fcm.googleapis.com/fcm/send/abc", vapid);
+  const match = headerStr.match(/^vapid t=([^,]+), k=(.+)$/);
+  assert.ok(match);
+  const [hPart, pPart, sigPart] = match[1]!.split(".");
+  const verifier = createVerify("SHA256");
+  verifier.update(`${hPart}.${pPart}`);
+  assert.equal(
+    verifier.verify(
+      {
+        key: {
+          kty: "EC",
+          crv: "P-256",
+          x: Buffer.from(vapid.publicKey, "base64url").subarray(1, 33).toString("base64url"),
+          y: Buffer.from(vapid.publicKey, "base64url").subarray(33, 65).toString("base64url"),
+        },
+        format: "jwk",
+        dsaEncoding: "ieee-p1363",
+      },
+      Buffer.from(sigPart!, "base64url"),
+    ),
+    true,
+  );
+
+  // 2. Verify /api/push/vapid-public-key, subscribe, unsubscribe, and /api/notifications/send
+  const srv = await startTestServer(Date.UTC(2026, 11, 5, 14, 0, 0));
+  try {
+    const owner = await createUser(srv.baseUrl, "push_owner@example.com", "Push Owner");
+    const stranger = await createUser(srv.baseUrl, "push_stranger@example.com", "Stranger");
+
+    const vRes = await reqJson(srv.baseUrl, "GET", "/api/push/vapid-public-key", undefined, owner.token);
+    assert.equal(vRes.status, 200);
+    assert.ok(typeof vRes.json.publicKey === "string" && vRes.json.publicKey.length > 20);
+    assert.equal(vRes.json.subscriptionCount, 0);
+
+    const subRes = await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/push/subscribe",
+      {
+        endpoint: "https://fcm.googleapis.com/fcm/send/sample-sub-1",
+        keys: { p256dh: uaPub.toString("base64url"), auth: authSecret.toString("base64url") },
+      },
+      owner.token,
+    );
+    assert.equal(subRes.status, 200);
+    assert.equal(subRes.json.subscriptionCount, 1);
+
+    const unsubRes = await reqJson(
+      srv.baseUrl,
+      "DELETE",
+      "/api/push/subscribe",
+      { endpoint: "https://fcm.googleapis.com/fcm/send/sample-sub-1" },
+      owner.token,
+    );
+    assert.equal(unsubRes.status, 200);
+    assert.equal(unsubRes.json.subscriptionCount, 0);
+
+    // Self custom notification works
+    const selfSend = await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/notifications/send",
+      { title: "Laptop Alert", message: "Dinner is ready!" },
+      owner.token,
+    );
+    assert.equal(selfSend.status, 200);
+    assert.equal(selfSend.json.sent, true);
+    assert.equal(selfSend.json.notification.body, "Dinner is ready!");
+
+    // Sending notification to non-contact is rejected with 403 CONTACT_REQUIRED
+    const blocked = await reqJson(
+      srv.baseUrl,
+      "POST",
+      "/api/notifications/send",
+      { recipientUserId: stranger.id, message: "Unsolicited" },
+      owner.token,
+    );
+    assert.equal(blocked.status, 403);
   } finally {
     await srv.close();
   }

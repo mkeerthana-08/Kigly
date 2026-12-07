@@ -330,3 +330,18 @@ Created per `code-like-pro` Section 7a during the full codebase audit and Phase 
   User visits KIGLY on Phone or Desktop -> browser recognizes PWA (`manifest.webmanifest` + `sw.js`) -> user taps `Install App` (or Share -> Add to Home Screen on iOS) -> standalone KIGLY app installs cleanly and unlocks iOS/Android/Desktop app mode & notifications.
 → Logic & syntax explained:
   • Serving `.webmanifest` with `application/manifest+json` is mandatory when `X-Content-Type-Options: nosniff` is active so Android/iOS browsers accept the install manifest.
+
+
+### `apps/web/public/kigly-logo.png`, `apps/android/src/assets/kigly-logo.png`, `apps/windows-agent/src/kigly_agent/assets/kigly-logo.png`, `apps/web/public/icon-192.png`, `apps/web/public/icon-512.png`, `apps/web/public/apple-touch-icon.png`, `apps/api/src/lib/web-push.ts`, `apps/api/src/store/store.ts`, `apps/api/src/routes/settings.ts`, `apps/api/src/app.ts`, `apps/web/public/sw.js`, `apps/web/src/lib/api.ts`, `apps/web/src/lib/notifications.ts`, `apps/web/src/pages/DashboardShell.tsx`, `apps/web/src/pages/NotificationsPanel.tsx` & `apps/api/test/notifications-and-privacy.test.ts`  [created/modified — 2026-12-07]
+→ Purpose: Install the final KIGLY heart logo across all apps without changing any logo features, and add real encrypted W3C Web Push (VAPID + RFC 8291 `aes128gcm`) plus a dedicated **Send Notification Across Devices** flow so notifications reach phones/laptops even when backgrounded or locked while still enforcing DND.
+→ What I did:
+  - Extracted transparent 512x512 RGBA cutout (`kigly-logo.png`) from the user's final artwork (keeping all heart outlines, gradients, and sparkly `Kigly` lettering intact), synced across Web, Android, and Windows Agent, and regenerated `icon-192.png`, `icon-512.png`, and `apple-touch-icon.png`.
+  - Built zero-dependency `apps/api/src/lib/web-push.ts` (P-256 VAPID keygen/JWT signing + RFC 8291 `aes128gcm` encryption), persisted `vapidKeys` & `webPushSubscriptions` in `store.ts` (schema v7), and wired `/api/push/vapid-public-key`, `/api/push/subscribe`, and `/api/notifications/send` in `settings.ts` & `app.ts`.
+  - Added `push` handler in `sw.js`, `subscribeDeviceToWebPush` in `notifications.ts` & `DashboardShell.tsx`, and the **Send Notification Across Devices** form + subscription indicator in `NotificationsPanel.tsx`.
+  - Added RFC 8291 crypto decryption, VAPID signature verification, and `/api/notifications/send` tests in `apps/api/test/notifications-and-privacy.test.ts`.
+→ Packages/imports used: Node `node:crypto`, Service Worker Push API, React.
+→ Connected to / integrated with: `settings.ts` -> `web-push.ts` -> browser Push Service -> `sw.js` `push` -> OS notification.
+→ Flow:
+  Click `Enable pop-ups` -> subscribes browser `PushManager` via VAPID key -> `/api/push/subscribe` stores endpoint -> any message/image/custom notification checks DND/Quiet Hours -> emits WS `notification:alert` + sends encrypted Web Push -> device OS shows popup even when backgrounded.
+→ Logic & syntax explained:
+  • Pure Node `node:crypto` ECDH + HKDF-SHA256 + AES-128-GCM + ES256 VAPID requires zero external npm dependencies and works directly on Render and local Node 24.
