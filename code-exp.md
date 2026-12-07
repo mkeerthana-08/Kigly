@@ -360,3 +360,17 @@ Created per `code-like-pro` Section 7a during the full codebase audit and Phase 
   Choose recipient device by name -> client attaches `targetDeviceId`/`targetSubscriptionId`, `senderTabId`, and `excludeEndpoint` -> API routes WS + Web Push strictly to the target recipient -> sender sees no self-popup.
 → Logic & syntax explained:
   • Excluding `excludeEndpoint` at Web Push dispatch and checking `senderTabId` / `recentlySentNotificationIds` / `targetDeviceId` on WebSocket and catch-up sync guarantees sender devices never pop up their own outgoing alerts.
+
+
+### `apps/web/src/pages/{AuthScreen.tsx,DevicesPanel.tsx,ChatsPanel.tsx,DashboardShell.tsx}`  [modified — 2026-12-07]
+→ Purpose: Simplify Sign In & Devices by removing the web 6-digit `"Connect a device"` / `"Add a device"` pairing flow and moving **Contacts & Invites** onto the **Devices** page.
+→ What I did:
+  - Removed `mode === "pair"` and the `"Connect a device"` button from `AuthScreen.tsx` (leaving clean Username + Password `Sign in` and `Create account`).
+  - Removed the `"Add a device"` 6-digit pairing generator UI from `DevicesPanel.tsx` and moved the full **Contacts & Invites** workflow (`Create invite code`, `Join`, incoming `Accept`/`Reject`, accepted contacts + `Message`) into `DevicesPanel.tsx`, alongside the active push-alert / connected devices list.
+  - Removed `Contacts & Invites` from `ChatsPanel.tsx` and wired `initialConversationId` + `onOpenChat` in `DashboardShell.tsx` so clicking **Message** on a contact in **Devices** opens that conversation directly in **Chats**.
+→ Packages/imports used: React, `@kigly/shared`.
+→ Connected to / integrated with: `DevicesPanel.tsx` -> `DashboardShell.tsx` -> `ChatsPanel.tsx`.
+→ Flow:
+  Devices -> Contacts & Invites (`KIGLY-...`) -> Accept -> Message -> `onOpenChat(convId)` opens Chats directly to that contact thread.
+→ Logic & syntax explained:
+  • Keeping backend `/api/pairing/*` routes intact preserves CLI/API agent compatibility while keeping the web UI free of two competing connection flows.

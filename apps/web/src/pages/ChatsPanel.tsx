@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import type { ContactRecord, MessageRecord } from "../../../../packages/shared/src/index.ts";
+import type { MessageRecord } from "../../../../packages/shared/src/index.ts";
 import {
   ApiClientError,
   type ConversationWithTitle,
@@ -11,6 +11,7 @@ export interface ChatsPanelProps {
   api: KiglyApiClient;
   currentUserId: string;
   realtimeTick: number;
+  initialConversationId?: string | null;
 }
 
 function formatTargetDeviceLabel(label: string, platform: string, isOnline: boolean): string {
@@ -22,23 +23,21 @@ export function ChatsPanel({
   api,
   currentUserId,
   realtimeTick,
+  initialConversationId,
 }: ChatsPanelProps): React.ReactElement {
   const [conversations, setConversations] = useState<ConversationWithTitle[]>([]);
-  const [contacts, setContacts] = useState<ContactRecord[]>([]);
   const [targets, setTargets] = useState<NotificationTargetsResponse>({
     devices: [],
     pushTargets: [],
     contacts: [],
   });
-  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [activeConvId, setActiveConvId] = useState<string | null>(initialConversationId ?? null);
   const [messageTargetValue, setMessageTargetValue] = useState("");
   const [messages, setMessages] = useState<MessageRecord[]>([]);
   const [draft, setDraft] = useState("");
   const [replyTo, setReplyTo] = useState<MessageRecord | null>(null);
   const [search, setSearch] = useState("");
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
-  const [generatedInvite, setGeneratedInvite] = useState<string | null>(null);
-  const [redeemCode, setRedeemCode] = useState("");
   const [notifTargetValue, setNotifTargetValue] = useState("");
   const [notifTitle, setNotifTitle] = useState("KIGLY");
   const [notifMessage, setNotifMessage] = useState("");
@@ -46,15 +45,19 @@ export function ChatsPanel({
   const [sendingNotif, setSendingNotif] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (initialConversationId) {
+      setActiveConvId(initialConversationId);
+    }
+  }, [initialConversationId]);
+
   const loadOverview = useCallback(async () => {
     try {
-      const [convRes, contactRes, targetsRes] = await Promise.all([
+      const [convRes, targetsRes] = await Promise.all([
         api.listConversations(),
-        api.listContacts(),
         api.listNotificationTargets().catch(() => ({ devices: [], pushTargets: [], contacts: [] })),
       ]);
       setConversations(convRes.conversations);
-      setContacts(contactRes.contacts);
       setTargets(targetsRes);
       if (!activeConvId && convRes.conversations[0]) {
         setActiveConvId(convRes.conversations[0].id);
@@ -101,17 +104,6 @@ export function ChatsPanel({
       await loadOverview();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not open My Devices chat.");
-    }
-  }
-
-  async function handleStartContactChat(peerUserId: string): Promise<void> {
-    setError(null);
-    try {
-      const res = await api.createConversation(peerUserId);
-      setActiveConvId(res.conversation.id);
-      await loadOverview();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Could not start conversation.");
     }
   }
 
@@ -185,28 +177,6 @@ export function ChatsPanel({
       setError(err instanceof ApiClientError ? err.message : "Could not send notification.");
     } finally {
       setSendingNotif(false);
-    }
-  }
-
-  async function handleCreateInvite(): Promise<void> {
-    setError(null);
-    try {
-      const res = await api.createContactInvite();
-      setGeneratedInvite(res.inviteCode);
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Invite generation failed.");
-    }
-  }
-
-  async function handleRedeemInvite(e: React.FormEvent): Promise<void> {
-    e.preventDefault();
-    setError(null);
-    try {
-      await api.redeemContactInvite(redeemCode);
-      setRedeemCode("");
-      await loadOverview();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Could not redeem invite.");
     }
   }
 
@@ -288,8 +258,8 @@ export function ChatsPanel({
             </label>
             {otherDevices.length === 0 && otherPushTargets.length === 0 && (
               <p style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: -4 }}>
-                Pair another device under <strong>Devices</strong> or enable browser alerts there so
-                it appears here by name.
+                Enable pop-ups on your other device or add a contact in <strong>Devices</strong> so
+                they appear here by name.
               </p>
             )}
             <label className="kigly-field">
@@ -322,86 +292,6 @@ export function ChatsPanel({
             </button>
           </form>
         </div>
-
-        <details className="kigly-card">
-          <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: "1.02rem" }}>
-            Contacts &amp; Invites
-          </summary>
-          <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginTop: 10 }}>
-            <strong>For adding a different user account only</strong> (with a{" "}
-            <code>KIGLY-...</code> code). To link your own phone &amp; laptop, use{" "}
-            <strong>Devices → Add a device</strong>.
-          </p>
-          <button
-            type="button"
-            className="kigly-btn"
-            style={{ width: "100%", marginBottom: 10 }}
-            onClick={handleCreateInvite}
-          >
-            Create invite code
-          </button>
-          {generatedInvite && (
-            <div className="kigly-banner kigly-banner-success">
-              Share code: <code>{generatedInvite}</code>
-            </div>
-          )}
-
-          <form onSubmit={handleRedeemInvite} style={{ display: "flex", gap: 6, marginBottom: 12 }}>
-            <input
-              className="kigly-input"
-              placeholder="Enter KIGLY-... invite code"
-              value={redeemCode}
-              onChange={(e) => setRedeemCode(e.target.value)}
-              style={{ flex: 1, minWidth: 0 }}
-              required
-            />
-            <button type="submit" className="kigly-btn kigly-btn-secondary">
-              Join
-            </button>
-          </form>
-
-          {contacts.map((c) => (
-            <div
-              key={c.id}
-              style={{
-                padding: "8px 0",
-                borderTop: "1px solid var(--border)",
-                fontSize: "0.86rem",
-              }}
-            >
-              <strong>{c.nickname ?? c.peerDisplayName}</strong> ({c.status})
-              <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
-                {c.status === "pending" && c.direction === "incoming" && (
-                  <>
-                    <button
-                      type="button"
-                      className="kigly-btn"
-                      onClick={() => api.acceptContact(c.id).then(() => loadOverview())}
-                    >
-                      Accept
-                    </button>
-                    <button
-                      type="button"
-                      className="kigly-btn kigly-btn-secondary"
-                      onClick={() => api.rejectContact(c.id).then(() => loadOverview())}
-                    >
-                      Reject
-                    </button>
-                  </>
-                )}
-                {c.status === "accepted" && (
-                  <button
-                    type="button"
-                    className="kigly-btn kigly-btn-secondary"
-                    onClick={() => handleStartContactChat(c.peerUserId)}
-                  >
-                    Message
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </details>
       </div>
 
       <div className="kigly-card kigly-chat-thread">

@@ -510,3 +510,12 @@ Device-Targeted Notifications, Sender Exclusion & UI Reorg (2026-12-07):
   `"Could not load notifications."`, moved **Send Notification** out of
   `NotificationsPanel.tsx` into `ChatsPanel.tsx`, and added named device
   selection to `SharePanel.tsx`.
+
+Contacts & Invites Moved to Devices & Connect-Device Simplified (2026-12-07):
+- Removed the `"Connect a device"` mode/button from `AuthScreen.tsx` and the
+  6-digit `"Add a device"` pairing prompt from `DevicesPanel.tsx`.
+- Moved **Contacts & Invites** (`Create invite code`, `KIGLY-...` join form,
+  incoming `Accept`/`Reject`, and accepted contact `Message`) from
+  `ChatsPanel.tsx` into `DevicesPanel.tsx` alongside active Web Push /
+  connected devices, and wired `onOpenChat` through `DashboardShell.tsx` so
+  clicking **Message** opens **Chats** straight to that contact's thread.

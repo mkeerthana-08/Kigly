@@ -51,6 +51,7 @@ export function DashboardShell({
   onSignedOut,
 }: DashboardShellProps): React.ReactElement {
   const [tab, setTab] = useState<NavTab>("home");
+  const [selectedChatConvId, setSelectedChatConvId] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfile>(user);
   const [apiReady, setApiReady] = useState<string>("Checking...");
   const [realtimeTick, setRealtimeTick] = useState(0);
@@ -491,9 +492,9 @@ export function DashboardShell({
             <div className="kigly-card">
               <h2>Quick Actions</h2>
               <p>
-                Account auth, device pairing, real-time messaging, contacts, and offline delivery
-                sync are live. Open <strong>Chats</strong> to message your paired devices or
-                approved contacts.
+                Account auth, real-time messaging, private image sharing, and contacts &amp;
+                invites (under <strong>Devices</strong>) are live. Open <strong>Chats</strong> to
+                message or alert your connected devices and contacts.
               </p>
               <button type="button" className="kigly-btn" onClick={() => setTab("chats")}>
                 Open Chats
@@ -513,10 +514,24 @@ export function DashboardShell({
         {tab === "share" && <SharePanel api={api} onShared={() => setTab("chats")} />}
 
         {tab === "chats" && (
-          <ChatsPanel api={api} currentUserId={profile.id} realtimeTick={realtimeTick} />
+          <ChatsPanel
+            api={api}
+            currentUserId={profile.id}
+            realtimeTick={realtimeTick}
+            initialConversationId={selectedChatConvId}
+          />
         )}
 
-        {tab === "devices" && <DevicesPanel api={api} realtimeTick={realtimeTick} />}
+        {tab === "devices" && (
+          <DevicesPanel
+            api={api}
+            realtimeTick={realtimeTick}
+            onOpenChat={(convId) => {
+              setSelectedChatConvId(convId);
+              setTab("chats");
+            }}
+          />
+        )}
 
         {tab === "settings" && (
           <>

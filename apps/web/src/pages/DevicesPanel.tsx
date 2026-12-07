@@ -1,17 +1,27 @@
 import React, { useCallback, useEffect, useState } from "react";
-import type { DeviceRecord, PairingSessionSummary } from "../../../../packages/shared/src/index.ts";
-import { ApiClientError, type KiglyApiClient } from "../lib/api.ts";
+import type { ContactRecord, DeviceRecord } from "../../../../packages/shared/src/index.ts";
+import {
+  ApiClientError,
+  type KiglyApiClient,
+  type NotificationTargetsResponse,
+} from "../lib/api.ts";
 
 export interface DevicesPanelProps {
   api: KiglyApiClient;
   realtimeTick: number;
+  onOpenChat?: (conversationId: string) => void;
 }
 
-export function DevicesPanel({ api, realtimeTick }: DevicesPanelProps): React.ReactElement {
+export function DevicesPanel({
+  api,
+  realtimeTick,
+  onOpenChat,
+}: DevicesPanelProps): React.ReactElement {
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
-  const [pending, setPending] = useState<PairingSessionSummary[]>([]);
-  const [pairingCode, setPairingCode] = useState<{ code: string; expiresAt: string } | null>(null);
-  const [secondsLeft, setSecondsLeft] = useState(0);
+  const [pushTargets, setPushTargets] = useState<NotificationTargetsResponse["pushTargets"]>([]);
+  const [contacts, setContacts] = useState<ContactRecord[]>([]);
+  const [generatedInvite, setGeneratedInvite] = useState<string | null>(null);
+  const [redeemCode, setRedeemCode] = useState("");
   const [renameId, setRenameId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
@@ -20,14 +30,16 @@ export function DevicesPanel({ api, realtimeTick }: DevicesPanelProps): React.Re
 
   const refreshAll = useCallback(async () => {
     try {
-      const [devRes, pendRes] = await Promise.all([
+      const [devRes, contactRes, targetsRes] = await Promise.all([
         api.listDevices(),
-        api.listPendingPairings(),
+        api.listContacts(),
+        api.listNotificationTargets().catch(() => ({ devices: [], pushTargets: [], contacts: [] })),
       ]);
       setDevices(devRes.devices);
-      setPending(pendRes.pending.filter((p) => p.status === "pending_approval"));
+      setContacts(contactRes.contacts);
+      setPushTargets(targetsRes.pushTargets);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Could not load devices.");
+      setError(err instanceof ApiClientError ? err.message : "Could not load devices & contacts.");
     }
   }, [api]);
 
@@ -35,54 +47,38 @@ export function DevicesPanel({ api, realtimeTick }: DevicesPanelProps): React.Re
     void refreshAll();
   }, [refreshAll, realtimeTick]);
 
-  useEffect(() => {
-    if (!pairingCode) {
-      setSecondsLeft(0);
-      return;
-    }
-    const update = () => {
-      const diff = Math.max(0, Math.ceil((Date.parse(pairingCode.expiresAt) - Date.now()) / 1000));
-      setSecondsLeft(diff);
-      if (diff === 0) {
-        setPairingCode(null);
-      }
-    };
-    update();
-    const timer = setInterval(update, 1000);
-    return () => clearInterval(timer);
-  }, [pairingCode]);
-
-  async function handleGenerateCode(): Promise<void> {
+  async function handleCreateInvite(): Promise<void> {
     setError(null);
     setNotice(null);
     try {
-      const res = await api.createPairingCode();
-      setPairingCode({ code: res.pairingCode, expiresAt: res.expiresAt });
+      const res = await api.createContactInvite();
+      setGeneratedInvite(res.inviteCode);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Failed to create pairing code.");
+      setError(err instanceof ApiClientError ? err.message : "Invite generation failed.");
     }
   }
 
-  async function handleApprove(sessionId: string): Promise<void> {
+  async function handleRedeemInvite(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
     setError(null);
+    setNotice(null);
     try {
-      const res = await api.approvePairing(sessionId);
-      setNotice(`Approved "${res.device.deviceName}".`);
-      setPairingCode(null);
+      await api.redeemContactInvite(redeemCode);
+      setRedeemCode("");
+      setNotice("Invite request sent! Waiting for approval.");
       await refreshAll();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Could not approve device.");
+      setError(err instanceof ApiClientError ? err.message : "Could not redeem invite.");
     }
   }
 
-  async function handleReject(sessionId: string): Promise<void> {
+  async function handleStartContactChat(peerUserId: string): Promise<void> {
     setError(null);
     try {
-      await api.rejectPairing(sessionId);
-      setNotice("Pairing request rejected.");
-      await refreshAll();
+      const res = await api.createConversation(peerUserId);
+      onOpenChat?.(res.conversation.id);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Could not reject request.");
+      setError(err instanceof ApiClientError ? err.message : "Could not open contact chat.");
     }
   }
 
@@ -111,87 +107,138 @@ export function DevicesPanel({ api, realtimeTick }: DevicesPanelProps): React.Re
     }
   }
 
+  const localEndpoint = api.getLocalPushEndpoint();
+
   return (
     <>
       {error && <div role="alert" className="kigly-banner kigly-banner-error">{error}</div>}
       {notice && <div role="status" className="kigly-banner kigly-banner-success">{notice}</div>}
 
       <div className="kigly-card">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <div>
-            <h1 style={{ marginTop: 0, marginBottom: 4 }}>Connected Devices</h1>
-            <p style={{ margin: 0, color: "var(--text-muted)" }}>
-              Every paired device requires your explicit approval and can be revoked immediately.
-            </p>
-          </div>
-          <button type="button" className="kigly-btn" onClick={handleGenerateCode}>
-            Add a device
+        <h1 style={{ marginTop: 0, marginBottom: 6 }}>Contacts &amp; Invites</h1>
+        <p style={{ marginTop: 0, color: "var(--text-muted)" }}>
+          Connect with another KIGLY user account using a <code>KIGLY-...</code> invite code.
+          Every connection requires explicit acceptance before chatting or sending alerts.
+        </p>
+
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
+          <button type="button" className="kigly-btn" onClick={handleCreateInvite}>
+            Create invite code
           </button>
         </div>
 
-        {pairingCode && (
-          <div
-            style={{
-              marginTop: 16,
-              padding: 16,
-              borderRadius: 12,
-              background: "var(--lavender-soft)",
-              border: "1px solid var(--lavender)",
-            }}
-          >
-            <div style={{ fontSize: "0.9rem", color: "var(--text-muted)" }}>
-              On your phone or other device, open KIGLY → Sign In → click <strong>Connect a device</strong> and enter this 6-digit code (expires in {secondsLeft}s):
-            </div>
-            <div style={{ fontSize: "2rem", fontWeight: 700, letterSpacing: "0.18em", marginTop: 4 }}>
-              {pairingCode.code}
-            </div>
+        {generatedInvite && (
+          <div className="kigly-banner kigly-banner-success">
+            Share invite code: <code>{generatedInvite}</code>
           </div>
         )}
-      </div>
 
-      {pending.length > 0 && (
-        <div className="kigly-card">
-          <h2>Pending Pairing Approval</h2>
-          {pending.map((p) => (
+        <form onSubmit={handleRedeemInvite} style={{ display: "flex", gap: 8, marginBottom: 16, flexWrap: "wrap" }}>
+          <input
+            className="kigly-input"
+            placeholder="Enter KIGLY-... invite code"
+            value={redeemCode}
+            onChange={(e) => setRedeemCode(e.target.value)}
+            style={{ flex: 1, minWidth: 200 }}
+            required
+          />
+          <button type="submit" className="kigly-btn kigly-btn-secondary">
+            Join
+          </button>
+        </form>
+
+        <h2 style={{ fontSize: "1.05rem", marginBottom: 8 }}>Contacts ({contacts.length})</h2>
+        {contacts.length === 0 ? (
+          <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>
+            No contacts yet. Create an invite code or enter one above to connect.
+          </p>
+        ) : (
+          contacts.map((c) => (
             <div
-              key={p.id}
+              key={c.id}
               style={{
+                padding: "10px 0",
+                borderTop: "1px solid var(--border)",
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
-                gap: 12,
-                padding: "12px 0",
-                borderTop: "1px solid var(--border)",
+                gap: 10,
+                flexWrap: "wrap",
               }}
             >
               <div>
-                <strong>{p.requestingDeviceName ?? "Unknown device"}</strong>
-                <div style={{ fontSize: "0.86rem", color: "var(--text-muted)" }}>
-                  Platform: {p.requestingPlatform}
-                </div>
+                <strong>{c.nickname ?? c.peerDisplayName}</strong>{" "}
+                <span className="kigly-pill">{c.status}</span>
               </div>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button type="button" className="kigly-btn" onClick={() => handleApprove(p.id)}>
-                  Approve
-                </button>
-                <button
-                  type="button"
-                  className="kigly-btn kigly-btn-secondary"
-                  onClick={() => handleReject(p.id)}
-                >
-                  Reject
-                </button>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {c.status === "pending" && c.direction === "incoming" && (
+                  <>
+                    <button
+                      type="button"
+                      className="kigly-btn"
+                      onClick={() => api.acceptContact(c.id).then(() => refreshAll())}
+                    >
+                      Accept
+                    </button>
+                    <button
+                      type="button"
+                      className="kigly-btn kigly-btn-secondary"
+                      onClick={() => api.rejectContact(c.id).then(() => refreshAll())}
+                    >
+                      Reject
+                    </button>
+                  </>
+                )}
+                {c.status === "accepted" && (
+                  <button
+                    type="button"
+                    className="kigly-btn kigly-btn-secondary"
+                    onClick={() => handleStartContactChat(c.peerUserId)}
+                  >
+                    Message
+                  </button>
+                )}
               </div>
             </div>
-          ))}
-        </div>
-      )}
+          ))
+        )}
+      </div>
 
       <div className="kigly-card">
-        <h2>My Paired Devices ({devices.length})</h2>
-        {devices.length === 0 ? (
-          <p style={{ color: "var(--text-muted)" }}>
-            No paired devices yet. Click "Add a device" to pair your Windows laptop or phone.
+        <h2 style={{ marginTop: 0 }}>Connected Devices ({devices.length + pushTargets.length})</h2>
+        <p style={{ color: "var(--text-muted)" }}>
+          Sign in on your phone and laptop with your username &amp; password (and enable alerts) so
+          each device shows up below and can be selected by name in <strong>Chats</strong> and{" "}
+          <strong>Share</strong>.
+        </p>
+
+        {pushTargets.length > 0 && (
+          <ul style={{ listStyle: "none", padding: 0, margin: "0 0 12px" }}>
+            {pushTargets.map((p) => (
+              <li
+                key={p.key}
+                style={{
+                  padding: "10px 0",
+                  borderTop: "1px solid var(--border)",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <strong>{p.label}</strong>
+                <span className="kigly-pill">
+                  {p.endpoint === localEndpoint ? "This device · Alerts active" : "Alerts active"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {devices.length === 0 && pushTargets.length === 0 ? (
+          <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>
+            No registered alert devices yet. Sign in on your phone or laptop and click{" "}
+            <strong>Enable pop-ups</strong>.
           </p>
         ) : (
           <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
